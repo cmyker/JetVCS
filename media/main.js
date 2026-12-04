@@ -361,7 +361,8 @@
 
   function branchMenu(e, b) {
     const cur = S.current.name;
-    const cb = (a) => () => post({ type: 'branchAction', action: a, branch: bi(b) });
+    const root = S.repos[S.repo].root;
+    const cb = (a) => () => post({ type: 'branchAction', action: a, branch: bi(b), full: b.full, root });
     menu(e, [
       { label: 'Checkout', run: cb('checkout'), off: b.current },
       { label: `New Branch from '${b.name}'…`, run: cb('newFrom') },
@@ -370,7 +371,8 @@
       { label: `Merge '${b.name}' into '${cur}'…`, run: cb('merge'), off: b.current },
       { label: `Rebase '${cur}' onto '${b.name}'`, run: cb('rebase'), off: b.current },
       '-',
-      { label: 'Pull', run: cb('pull'), off: !b.current || b.remote },
+      b.current || b.remote ? { label: 'Pull', run: cb('pull'), off: b.remote } :
+        { label: 'Update from Upstream', run: cb('update'), off: !b.upstream, title: b.upstream ? 'Fast-forward from ' + b.upstream : 'Configure an upstream first' },
       { label: 'Push…', run: cb('push'), off: b.remote },
       { label: 'Force Push (with lease)…', run: cb('forcePush'), off: !b.current || b.remote },
       { label: 'Fetch', run: cb('fetch') },
@@ -731,7 +733,7 @@
   function menu(e, items, above) {
     closeMenu();
     const m = h('div', { class: 'menu' }, items.map(it => it === '-' ? h('div', { class: 'msep' }) :
-      h('div', { class: 'mi' + (it.off ? ' off' : ''), onclick: () => { if (it.off) return; closeMenu(); it.run(); } }, h('span', null, (it.icon ? it.icon + ' ' : '') + it.label), it.k ? h('span', { class: 'k' }, it.k) : null)));
+      h('div', { class: 'mi' + (it.off ? ' off' : ''), title: it.title, onclick: () => { if (it.off) return; closeMenu(); it.run(); } }, h('span', null, (it.icon ? it.icon + ' ' : '') + it.label), it.k ? h('span', { class: 'k' }, it.k) : null)));
     document.body.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = Math.max(0, Math.min(above ? e.clientX - r.width : e.clientX, innerWidth - r.width - 4)) + 'px';

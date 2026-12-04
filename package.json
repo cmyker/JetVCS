@@ -224,7 +224,10 @@
     ]
   },
   "scripts": {
-    "package": "vsce package -o jetgit.vsix"
+    "test": "node --test test/*.test.js",
+    "test:vscode": "node test/run-vscode.js",
+    "package": "vsce package -o jetgit.vsix",
+    "pretest:vscode": "npm run package"
   },
   "devDependencies": {
     "@vscode/test-electron": "^2.5.2",

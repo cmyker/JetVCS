@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — JetGit
+
+- Update inactive local branches from their configured upstream through the Log branch menu.
+- Introduce the independent `cmyker.jetgit` extension identity and development tooling.
+
 ## 0.2.11
 
 - Commit tab: clicking (or right-clicking) a file in Changes / Staged Changes / Merge Changes now marks it as selected, and the selection stays after the list refreshes.

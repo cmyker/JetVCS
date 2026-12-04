@@ -2,6 +2,12 @@
 
 JetGit is a Git tool window for VS Code. Open it with **JetGit: Open Log** from the Command Palette.
 
+## Update a local branch while you work
+
+In **Log → Local**, right-click an inactive branch such as `main` and choose **Update from Upstream**. JetGit fetches the configured upstream and fast-forwards the selected branch. You can keep editing the current branch with files partially staged or untracked.
+
+An up-to-date or locally ahead branch needs no change. If the branches have diverged, JetGit reports that you need to choose how to integrate them. Configure a tracking branch to enable the action. If another worktree holds the branch, JetGit reports its path so you can update it there. **Pull** on the active branch still follows the configured pull strategy.
+
 ## Included tools
 
 - **Log tab**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.
@@ -17,7 +23,9 @@ Setting: `cmykerJetGit.pullStrategy` (`merge` | `rebase` | `ff-only`).
 
 ## Development and installation
 
-Use Node.js 22.12 or later and Git. Run `npm ci` and `npm run package`. Install the resulting `jetgit.vsix` using **Extensions: Install from VSIX…** in VS Code.
+Use Node.js 22.12 or later and Git. Run `npm ci`, `npm test`, and `npm run package`. Install the resulting `jetgit.vsix` using **Extensions: Install from VSIX…** in VS Code.
+
+Run `npm run test:vscode` to install the package in a temporary VS Code profile and exercise the branch context menu against a disposable Git repository. The test downloads stable VS Code by default. To use an existing installation, set `VSCODE_EXECUTABLE_PATH` to the VS Code executable. On Linux the UI test requires a display.
 
 ## Origin and license
 

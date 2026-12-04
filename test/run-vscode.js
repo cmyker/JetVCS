@@ -1,0 +1,91 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn, execFileSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium } = require('playwright-core');
+const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } = require('@vscode/test-electron');
+const { fixture } = require('./fixture');
+
+async function waitFor(description, check) {
+    const until = Date.now() + 45000;
+    do {
+        const value = await check();
+        if (value) return value;
+        await delay(200);
+    } while (Date.now() < until);
+    throw new Error('Timed out waiting for ' + description);
+}
+
+async function main() {
+    const executable = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCode();
+    const f = fixture();
+    f.local('branch', 'no-upstream');
+    let child, browser, page;
+    try {
+        const userData = path.join(f.dir, 'profile');
+        const profile = ['--user-data-dir=' + userData, '--extensions-dir=' + path.join(f.dir, 'extensions')];
+        fs.mkdirSync(path.join(userData, 'User'), { recursive: true });
+        fs.writeFileSync(path.join(userData, 'User', 'settings.json'), JSON.stringify({
+            'workbench.startupEditor': 'none', 'git.autofetch': false, 'extensions.autoUpdate': false,
+            'window.newWindowDimensions': 'maximized', 'telemetry.telemetryLevel': 'off'
+        }));
+        const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable, { reuseMachineInstall: true });
+        const vsix = path.resolve(__dirname, '../jetgit.vsix');
+        execFileSync(cli, [...cliArgs, ...profile, '--install-extension', vsix], { stdio: 'inherit', shell: process.platform === 'win32' });
+        child = spawn(executable, [...profile, '--new-window', '--remote-debugging-port=0', '--disable-workspace-trust',
+            '--skip-welcome', '--skip-release-notes', '--disable-updates', f.root], { stdio: 'ignore' });
+        const portFile = path.join(userData, 'DevToolsActivePort');
+        await waitFor('VS Code debugging port', () => fs.existsSync(portFile));
+        const [port] = fs.readFileSync(portFile, 'utf8').split(/\r?\n/);
+        browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
+        page = await waitFor('VS Code workbench', () => browser.contexts()[0].pages().find(p => p.url().includes('workbench.html')));
+        page.setDefaultTimeout(20000);
+        await page.locator('.monaco-workbench').waitFor();
+        await page.keyboard.press('F1');
+        const input = page.locator('.quick-input-widget input').first();
+        await input.fill('>JetGit: Open Log');
+        await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'JetGit: Open Log' }).first().click();
+        const view = await waitFor('JetGit branch list', async () => {
+            for (const frame of page.frames()) {
+                if (await frame.locator('.b-item .nm').count()) return frame;
+            }
+        });
+        if (await view.locator('#app.narrow, #app.drawer').count()) await view.locator('.br-toggle').click();
+        const row = name => view.locator('.b-item').filter({ has: view.getByText(name, { exact: true }) }).first();
+        await row('feature').click({ button: 'right' });
+        assert.ok(await view.locator('.mi:not(.off)').getByText('Pull', { exact: true }).count());
+        await view.locator('.menu').press('Escape');
+        await row('no-upstream').click({ button: 'right' });
+        assert.ok(await view.locator('.mi.off').getByText('Update from Upstream', { exact: true }).count());
+        await view.locator('.menu').press('Escape');
+        await row('release').click({ button: 'right' });
+        assert.ok(await view.locator('.mi.off').getByText('Pull', { exact: true }).count());
+        await view.locator('.menu').press('Escape');
+        const before = f.editorState();
+        await row('main').click({ button: 'right' });
+        await view.getByText('Update from Upstream', { exact: true }).click();
+        await waitFor('main to advance', () => f.local('rev-parse', 'main') === f.tip);
+        await page.getByText('Updated main from team/release.', { exact: true }).first().waitFor();
+        await waitFor('refreshed commit log', () => view.getByText('Incoming commit', { exact: true }).count());
+        assert.deepEqual(f.editorState(), before);
+        console.log('Verified installed JetGit: branch menu, fast-forward, notification, refreshed log and preserved workspace.');
+    } catch (error) {
+        for (const frame of page?.frames() || []) {
+            console.error(frame.url().split('?')[0], (await frame.locator('body').innerText({ timeout: 2000 }).catch(() => '')).slice(-1800));
+        }
+        throw error;
+    } finally {
+        if (browser) await browser.close();
+        if (child && child.exitCode === null) {
+            const exited = new Promise(resolve => child.once('close', resolve));
+            child.kill();
+            await Promise.race([exited, delay(5000)]);
+        }
+        f.cleanup();
+    }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
