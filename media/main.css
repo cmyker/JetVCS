@@ -29,6 +29,15 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 
 .comparison { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .comparison strong { overflow-wrap: anywhere; margin-right: auto; }
+.branch-files { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.browsing-files > .branch-files { display: flex; }
+.browsing-files > .toolbar, .browsing-files > .comparison, .browsing-files > .main { display: none; }
+.branch-files-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.branch-files-bar strong { overflow-wrap: anywhere; margin-right: auto; }
+.branch-files-bar input { min-width: 0; max-width: 100%; }
+.branch-file-list { flex: 1; overflow: auto; padding: 4px; }
+.branch-file-list .file { width: 100%; text-align: left; }
+.branch-file-list .fn { max-width: 100%; flex: 1; }
 .banner { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--vscode-inputValidation-warningBackground); border-bottom: 1px solid var(--vscode-inputValidation-warningBorder); flex: none; flex-wrap: wrap; }
 .banner .files { opacity: .9; }
 .banner a { color: var(--vscode-textLink-foreground); cursor: pointer; margin-right: 8px; }

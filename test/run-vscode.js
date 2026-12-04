@@ -24,6 +24,8 @@ async function main() {
     const executable = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCode();
     const f = fixture();
     f.local('branch', 'no-upstream');
+    fs.writeFileSync(path.join(f.root, 'topic-note'), 'On the topic branch\n');
+    f.local('add', 'topic-note');
     const topic = f.local('commit-tree', f.local('write-tree'), '-p', f.original, '-m', 'Topic-only change');
     f.local('branch', 'review/topic', topic);
     let child, browser, page;
@@ -117,12 +119,24 @@ async function main() {
         await view.getByText('1 commit only in main', { exact: true }).waitFor();
         assert.deepEqual(await subjects.allTextContents(), ['Incoming commit']);
         await view.getByRole('button', { name: 'Show Files Diff' }).click();
-        const changedFile = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'tracked' });
-        await changedFile.click();
+        const files = view.getByRole('region', { name: 'Branch file comparison' });
+        const filter = files.getByRole('textbox', { name: 'Filter changed files' });
+        await files.getByText('review/topic → main', { exact: true }).waitFor();
+        await filter.fill('nomatch');
+        await files.getByText('No matching files.').waitFor();
+        await filter.fill('track');
+        await filter.press('Enter');
         const diff = page.locator('.monaco-diff-editor').first();
         await diff.waitFor();
         await diff.locator('.original .view-line').filter({ hasText: 'staged' }).first().waitFor();
         await diff.locator('.modified .view-line').filter({ hasText: 'original' }).first().waitFor();
+        assert.equal(await filter.inputValue(), 'track');
+        assert.equal(await page.locator('.quick-input-widget:visible').count(), 0);
+        await filter.fill('');
+        await files.getByRole('button', { name: /topic-note/ }).click();
+        await page.locator('.monaco-diff-editor:visible .original .view-line').filter({ hasText: 'On the topic branch' }).first().waitFor();
+        await files.getByRole('button', { name: 'Back to Log' }).click();
+        await view.getByText('1 commit only in main', { exact: true }).waitFor();
         await view.getByRole('button', { name: 'Close comparison' }).click();
         await view.locator('.comparison').waitFor({ state: 'hidden' });
         // A tracking badge and a two-branch comparison measure different commit ranges.
@@ -144,7 +158,17 @@ async function main() {
         await view.getByRole('button', { name: 'Swap Branches · 0 only in main' }).click();
         await view.getByText('Every commit in main is already in ahead-one.', { exact: true }).waitFor();
         await view.getByRole('button', { name: 'Swap Branches · 1 only in ahead-one' }).waitFor();
+        await view.getByRole('button', { name: 'Close comparison' }).click();
+        await view.locator('.comparison').waitFor({ state: 'hidden' });
+        await row('ahead-one').click();
+        await row('main').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+        await row('main').click({ button: 'right' });
+        await view.locator('.menu').getByText('Show Files Diff', { exact: true }).click();
+        await files.getByText('No file differences between these revisions.').waitFor();
+        await filter.press('Escape');
+        await files.waitFor({ state: 'hidden' });
         assert.deepEqual(f.editorState(), before);
+        console.log('Verified inline file comparison, filtering, repeated previews and identical trees.');
         console.log('Verified two-branch selection, both commit ranges, and committed file diff.');
         console.log('Verified branch update, toolbar progress, success and failure cleanup, and preserved workspace.');
     } catch (error) {

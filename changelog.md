@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Browse and filter changed files inside the JetGit panel when comparing branches. The list stays open as you preview each diff in the editor.
+
 ## 0.4.1
 
 - Show unique commit counts for both branches and open on the side with changes when the other side is empty. Tracking-arrow tooltips identify the upstream.

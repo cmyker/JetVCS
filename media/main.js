@@ -6,6 +6,7 @@
   let lastSig = '';
   let branchPicks = null; // null follows the Log branch filter
   let branchRoot;
+  let fileComparison = null;
   let S = null;            // last state from extension
   let syncProgress = null;
   let selected = [];       // selected commit hashes (display order)
@@ -118,7 +119,14 @@
   el.sp3 = splitter((dy) => { const H = el.main.clientHeight || 1; ui.dRatio = clamp((detailsH() - dy) / H, 0.2, 0.9); applyWidths(); save(); }, true);
   el.sp2.classList.add('sp-d');
   el.main = h('div', { class: 'main' }, el.branches, el.sp1, el.log, el.sp2, el.sp3, el.details);
-  el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, el.comparison, el.banner, el.main);
+  el.fileHeading = h('strong');
+  el.fileFilter = h('input', { type: 'text', placeholder: 'Filter changed files', 'aria-label': 'Filter changed files', oninput: renderBranchFiles });
+  el.fileList = h('div', { class: 'branch-file-list' });
+  el.filePane = h('section', { class: 'branch-files', 'aria-label': 'Branch file comparison', onkeydown: onBranchFilesKey },
+    h('div', { class: 'branch-files-bar' },
+      h('button', { 'aria-label': 'Back to Log', onclick: () => closeBranchFiles(true) }, '← Log'),
+      el.fileHeading, el.fileFilter), el.fileList);
+  el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, el.comparison, el.banner, el.main, el.filePane);
 
   el.changes = h('div', { id: 'changes' });
   el.msg = h('textarea', { id: 'msg', rows: 3, placeholder: 'Commit message', oninput: () => { ui.message = el.msg.value; save(); updateCommitButtons(); fitMsg(); } });
@@ -214,12 +222,19 @@
     const m = ev.data;
     switch (m.type) {
       case 'state': { const sig = JSON.stringify(m.state); if (sig === lastSig) break; lastSig = sig; S = m.state; render(); break; }
+      case 'branchFiles':
+        if (fileComparison && fileComparison.id === m.id) {
+          fileComparison.files = m.files;
+          fileComparison.error = m.error;
+          renderBranchFiles();
+        }
+        break;
       case 'details': details = m.details; renderDetails(); break;
       case 'setMessage': if (m.force || !el.msg.value.trim()) { el.msg.value = m.message; ui.message = m.message; save(); updateCommitButtons(); fitMsg(); } break;
       case 'syncing': syncProgress = m.progress; if (S && S.filter) renderToolbar(); else renderSync(); break;
       case 'generating': el.gen.disabled = m.on; el.gen.classList.toggle('busy', m.on); if (m.on) el.gen.title = 'Generating…'; else updateCommitButtons(); break;
       case 'showCommitTab': setTab('commit'); break;
-      case 'showLogTab': setTab('log'); break;
+      case 'showLogTab': closeBranchFiles(); setTab('log'); break;
       case 'modal': if (m.kind === 'conflicts') showConflicts(); else showModal(m); break;
       case 'error': toast(m.message); break;
     }
@@ -231,6 +246,7 @@
   // ---------- render ----------
   function render() {
     if (!S) return;
+    if (fileComparison && (S.noRepo || S.repos[S.repo].root !== fileComparison.root)) closeBranchFiles();
     if (S.noRepo) {
       el.logTab.classList.add('hidden'); el.commitTab.classList.add('hidden');
       let e = document.getElementById('norepo');
@@ -265,8 +281,59 @@
       h('button', { disabled: S.missingBranch, title: `Show commits in ${base} but not in ${tip}`,
         onclick: () => post({ type: 'compareBranches', root: pair.root, refs: [...pair.refs].reverse(), keepDirection: true }) },
         S.missingBranch ? 'Swap Branches' : `Swap Branches · ${baseCount} only in ${base}`),
-      h('button', { disabled: S.missingBranch, onclick: () => post({ type: 'branchFilesDiff', root: pair.root, refs: pair.refs }) }, 'Show Files Diff'),
+      h('button', { 'data-files': true, disabled: S.missingBranch, onclick: () => showBranchFiles(pair.root, pair.refs) }, 'Show Files Diff'),
       h('button', { title: 'Close comparison', 'aria-label': 'Close comparison', onclick: () => filterBranch(null) }, '×'));
+  }
+
+  function showBranchFiles(root, refs) {
+    const names = refs.map(ref => S.branches.find(b => b.full === ref)?.name || ref);
+    fileComparison = { id: crypto.randomUUID(), root, selected: null };
+    el.fileHeading.textContent = names.join(' → ');
+    el.fileFilter.value = '';
+    el.logTab.classList.add('browsing-files');
+    renderBranchFiles();
+    el.fileFilter.focus();
+    post({ type: 'branchFilesDiff', id: fileComparison.id, root, refs });
+  }
+
+  function closeBranchFiles(restoreFocus = false) {
+    if (!fileComparison) return;
+    post({ type: 'closeBranchFiles', id: fileComparison.id });
+    fileComparison = null;
+    el.logTab.classList.remove('browsing-files');
+    el.fileList.replaceChildren();
+    if (restoreFocus) (S.filter.comparison && el.comparison.querySelector('button[data-files]') || el.rows).focus();
+  }
+
+  function renderBranchFiles() {
+    const { files, selected, error, id } = fileComparison;
+    const query = el.fileFilter.value.trim().toLowerCase();
+    const rows = [];
+    files?.forEach((file, index) => {
+      const label = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
+      if (!label.toLowerCase().includes(query)) return;
+      rows.push(h('button', { class: 'file' + (index === selected ? ' sel' : ''), title: label,
+        onclick: (event) => {
+          fileComparison.selected = index;
+          el.fileList.querySelector('.sel')?.classList.remove('sel');
+          event.currentTarget.classList.add('sel');
+          post({ type: 'openBranchDiffFile', id, index });
+        } }, h('span', { class: 'st st-' + file.status }, file.status), h('span', { class: 'fn' }, label)));
+    });
+    const message = error || (!files ? 'Loading changed files…' : files.length ? 'No matching files.' : 'No file differences between these revisions.');
+    put(el.fileList, rows.length ? rows : h('div', { class: 'empty', role: 'status' }, message));
+    el.fileList.scrollTop = 0;
+  }
+
+  function onBranchFilesKey(e) {
+    const first = el.fileList.querySelector('button');
+    if (e.key === 'Escape') closeBranchFiles(true);
+    else if (e.target === el.fileFilter && e.key === 'Enter') first?.click();
+    else if (e.target === el.fileFilter && e.key === 'ArrowDown') first?.focus();
+    else if (el.fileList.contains(e.target) && e.key === 'ArrowDown') e.target.nextElementSibling?.focus();
+    else if (el.fileList.contains(e.target) && e.key === 'ArrowUp') (e.target.previousElementSibling || el.fileFilter).focus();
+    else return;
+    e.preventDefault();
   }
 
   function renderRepos() {
@@ -413,10 +480,9 @@
     const root = S.repos[S.repo].root;
     if (branchPicks?.length > 1 && branchPicks.includes(b.full)) {
       const refs = [...branchPicks];
-      const action = type => () => post({ type, refs, root });
       menu(e, [
-        { label: 'Compare Branches', run: action('compareBranches'), off: refs.length !== 2 },
-        { label: 'Show Files Diff', run: action('branchFilesDiff'), off: refs.length !== 2 }
+        { label: 'Compare Branches', run: () => post({ type: 'compareBranches', refs, root }), off: refs.length !== 2 },
+        { label: 'Show Files Diff', run: () => showBranchFiles(root, refs), off: refs.length !== 2 }
       ]);
       return;
     }
