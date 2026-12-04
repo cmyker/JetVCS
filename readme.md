@@ -10,7 +10,7 @@ An up-to-date or locally ahead branch needs no change. If the branches have dive
 
 ## Compare two branches
 
-In **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Windows/Linux and click the second. Right-click either selected branch and choose **Compare Branches**. The log shows commits reachable from the second branch only. Use **Swap Branches** to see commits unique to the first. **Show Files Diff** opens a file picker and a read-only diff between the committed branch tips. Local branches and remote-tracking branches can be compared without checking them out.
+In **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Windows/Linux and click the second. Right-click either selected branch and choose **Compare Branches**. The comparison shows how many commits each branch has that the other lacks. It opens on the second branch unless only the first has unique commits. Use **Swap Branches** to inspect the opposite direction. The arrows beside a branch name measure its relationship to its configured upstream. **Show Files Diff** opens a file picker and a read-only diff between the committed branch tips. Local branches and remote-tracking branches can be compared without checking them out.
 
 ## Included tools
 

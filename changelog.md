@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Show unique commit counts for both branches and open on the side with changes when the other side is empty. Tracking-arrow tooltips identify the upstream.
+
 ## 0.4.0
 
 - Select two branches to compare their commit histories in the Log, swap direction, or open a committed file diff.

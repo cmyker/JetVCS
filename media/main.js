@@ -259,10 +259,13 @@
     el.branchSel.classList.toggle('hidden', !!pair);
     if (!pair) return;
     const [base, tip] = pair.names;
-    const send = (type, refs) => post({ type, root: pair.root, refs });
-    put(el.comparison, h('strong', null, `In ${tip} but not in ${base}`),
-      h('button', { disabled: S.missingBranch, onclick: () => send('compareBranches', [...pair.refs].reverse()) }, 'Swap Branches'),
-      h('button', { disabled: S.missingBranch, onclick: () => send('branchFilesDiff', pair.refs) }, 'Show Files Diff'),
+    const [baseCount, tipCount] = pair.counts;
+    const heading = S.missingBranch ? `${tip} and ${base}` : `${tipCount} commit${tipCount === 1 ? '' : 's'} only in ${tip}`;
+    put(el.comparison, h('strong', null, heading),
+      h('button', { disabled: S.missingBranch, title: `Show commits in ${base} but not in ${tip}`,
+        onclick: () => post({ type: 'compareBranches', root: pair.root, refs: [...pair.refs].reverse(), keepDirection: true }) },
+        S.missingBranch ? 'Swap Branches' : `Swap Branches · ${baseCount} only in ${base}`),
+      h('button', { disabled: S.missingBranch, onclick: () => post({ type: 'branchFilesDiff', root: pair.root, refs: pair.refs }) }, 'Show Files Diff'),
       h('button', { title: 'Close comparison', 'aria-label': 'Close comparison', onclick: () => filterBranch(null) }, '×'));
   }
 
@@ -371,7 +374,7 @@
       onclick: (e) => b && clickBranch(e, b),
       ondblclick: (e) => b && !e.ctrlKey && !e.metaKey && !b.current && post({ type: 'branchAction', action: 'checkout', branch: bi(b) }),
       oncontextmenu: (e) => { e.preventDefault(); b && branchMenu(e, b); }
-    }, h('span', null, b && b.current ? '★' : b ? '⎇' : '·'), h('span', { class: 'nm' }, label), b && b.track ? h('span', { class: 'trk' }, trackTxt(b.track)) : null);
+    }, h('span', null, b && b.current ? '★' : b ? '⎇' : '·'), h('span', { class: 'nm' }, label), b && b.track ? h('span', { class: 'trk', title: `${b.name} vs upstream ${b.upstream}: ${b.track.slice(1, -1)}` }, trackTxt(b.track)) : null);
     const group = (key, title, count, content) => {
       kids.push(h('div', { class: 'b-group', onclick: () => { ui.collapsed[key] = !ui.collapsed[key]; save(); renderBranches(); } }, (ui.collapsed[key] ? '▸ ' : '▾ ') + title + ` (${count})`));
       if (!ui.collapsed[key]) kids.push(...content);
@@ -479,7 +482,12 @@
     if (!S.commits.length) {
       let message = 'No commits to show.';
       if (S.missingBranch) message = 'A compared branch is no longer available.';
-      else if (S.filter.comparison && !S.filter.search && !S.filter.author) message = 'No commits unique to this branch.';
+      else if (S.filter.comparison) {
+        const { names: [base, tip], counts: [baseCount, tipCount] } = S.filter.comparison;
+        if (tipCount) message = 'No commits match the current filters.';
+        else if (baseCount) message = `Every commit in ${tip} is already in ${base}.`;
+        else message = 'Both branches point to the same commit.';
+      }
       kids.push(h('div', { class: 'empty' }, message));
     }
     el.rows.replaceChildren(...kids);

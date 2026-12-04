@@ -110,11 +110,11 @@ async function main() {
         await row('review/topic').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
         await row('main').click({ button: 'right' });
         await view.getByText('Compare Branches', { exact: true }).click();
-        await view.getByText('In review/topic but not in main', { exact: true }).waitFor();
+        await view.getByText('1 commit only in review/topic', { exact: true }).waitFor();
         const subjects = view.locator('#rows .st-txt');
         assert.deepEqual(await subjects.allTextContents(), ['Topic-only change']);
-        await view.getByRole('button', { name: 'Swap Branches' }).click();
-        await view.getByText('In main but not in review/topic', { exact: true }).waitFor();
+        await view.getByRole('button', { name: 'Swap Branches · 1 only in main' }).click();
+        await view.getByText('1 commit only in main', { exact: true }).waitFor();
         assert.deepEqual(await subjects.allTextContents(), ['Incoming commit']);
         await view.getByRole('button', { name: 'Show Files Diff' }).click();
         const changedFile = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'tracked' });
@@ -125,6 +125,25 @@ async function main() {
         await diff.locator('.modified .view-line').filter({ hasText: 'original' }).first().waitFor();
         await view.getByRole('button', { name: 'Close comparison' }).click();
         await view.locator('.comparison').waitFor({ state: 'hidden' });
+        // A tracking badge and a two-branch comparison measure different commit ranges.
+        const tree = f.local('rev-parse', 'main^{tree}');
+        const localCommit = f.local('commit-tree', tree, '-p', f.tip, '-m', 'Only on ahead-one');
+        f.local('branch', 'ahead-one', localCommit);
+        let upstreamTip = f.tip;
+        for (let i = 1; i <= 3; i++)
+            upstreamTip = f.local('commit-tree', tree, '-p', upstreamTip, '-m', 'Remote change ' + i);
+        f.local('update-ref', 'refs/remotes/team/release', upstreamTip);
+        await view.locator('button[title="Refresh"]').click();
+        await row('main').locator('.trk[title="main vs upstream team/release: behind 3"]').waitFor();
+        await row('ahead-one').click();
+        await row('main').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+        await row('main').click({ button: 'right' });
+        await view.getByText('Compare Branches', { exact: true }).click();
+        await view.getByText('1 commit only in ahead-one', { exact: true }).waitFor();
+        assert.deepEqual(await subjects.allTextContents(), ['Only on ahead-one']);
+        await view.getByRole('button', { name: 'Swap Branches · 0 only in main' }).click();
+        await view.getByText('Every commit in main is already in ahead-one.', { exact: true }).waitFor();
+        await view.getByRole('button', { name: 'Swap Branches · 1 only in ahead-one' }).waitFor();
         assert.deepEqual(f.editorState(), before);
         console.log('Verified two-branch selection, both commit ranges, and committed file diff.');
         console.log('Verified branch update, toolbar progress, success and failure cleanup, and preserved workspace.');
