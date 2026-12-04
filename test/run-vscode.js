@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createServer } = require('node:http');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -73,7 +74,36 @@ async function main() {
         await page.getByText('Updated main from team/release.', { exact: true }).first().waitFor();
         await waitFor('refreshed commit log', () => view.getByText('Incoming commit', { exact: true }).count());
         assert.deepEqual(f.editorState(), before);
-        console.log('Verified installed JetGit: branch menu, fast-forward, notification, refreshed log and preserved workspace.');
+        const pull = view.locator('button.sync').first();
+        const push = view.locator('button.sync').last();
+        assert.equal(await pull.getAttribute('title'), 'Pull');
+        assert.equal(await push.isEnabled(), true);
+
+        // Hold the fetch open so the in-progress UI can be observed independently of host speed.
+        let pendingResponse;
+        const remote = createServer((_request, response) => { pendingResponse = response; });
+        try {
+            await new Promise(resolve => remote.listen(0, '127.0.0.1', resolve));
+            f.local('remote', 'set-url', 'team', `http://127.0.0.1:${remote.address().port}/repo`);
+            await row('main').click({ button: 'right' });
+            await update.click();
+            await waitFor('update to reach the remote', () => pendingResponse);
+            await pull.filter({ hasText: 'Updating main…' }).waitFor();
+            const animation = await pull.locator('.spin').evaluate(node => getComputedStyle(node).animationName);
+            assert.equal(animation, 'jg-spin');
+            assert.equal(await pull.isDisabled(), true);
+            assert.equal(await push.isDisabled(), true);
+            pendingResponse.writeHead(503).end('Test remote unavailable');
+            await page.getByText(/^Branch update failed:/).first().waitFor();
+            await pull.locator('.spin').waitFor({ state: 'detached' });
+            assert.equal(await pull.getAttribute('title'), 'Pull');
+            assert.equal(await pull.isDisabled(), true); // feature has no upstream
+            assert.equal(await push.isEnabled(), true);
+        } finally {
+            remote.closeAllConnections();
+            remote.close();
+        }
+        console.log('Verified branch update, toolbar progress, success and failure cleanup, and preserved workspace.');
     } catch (error) {
         for (const frame of page?.frames() || []) {
             console.error(frame.url().split('?')[0], (await frame.locator('body').innerText({ timeout: 2000 }).catch(() => '')).slice(-1800));

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Show a rotating spinner and the branch name in the toolbar while **Update** runs.
+
 ## 0.3.1
 
 - Rename the inactive branch action to **Update** and show the tracked and selected branch names in its tooltip.

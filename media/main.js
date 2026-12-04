@@ -5,7 +5,7 @@
   const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', treeClosed: {}, showAll: {} };
   let lastSig = '';
   let S = null;            // last state from extension
-  let syncOp = null;       // 'pull' | 'push' while one runs
+  let syncProgress = null;
   let selected = [];       // selected commit hashes (display order)
   let anchor = null;
   let details = null;
@@ -213,7 +213,7 @@
       case 'state': { const sig = JSON.stringify(m.state); if (sig === lastSig) break; lastSig = sig; S = m.state; render(); break; }
       case 'details': details = m.details; renderDetails(); break;
       case 'setMessage': if (m.force || !el.msg.value.trim()) { el.msg.value = m.message; ui.message = m.message; save(); updateCommitButtons(); fitMsg(); } break;
-      case 'syncing': syncOp = m.op; if (S && S.filter) renderToolbar(); else renderSync(); break;
+      case 'syncing': syncProgress = m.progress; if (S && S.filter) renderToolbar(); else renderSync(); break;
       case 'generating': el.gen.disabled = m.on; el.gen.classList.toggle('busy', m.on); if (m.on) el.gen.title = 'Generating…'; else updateCommitButtons(); break;
       case 'showCommitTab': setTab('commit'); break;
       case 'showLogTab': setTab('log'); break;
@@ -292,13 +292,15 @@
     cnt.textContent = n; cnt.classList.toggle('hidden', !n);
   }
 
-  // while a pull / push runs: spinner + "Pulling…" on that button, both buttons disabled
   function renderSync() {
     for (const [op, btn] of [['pull', el.pullBtn], ['push', el.pushBtn]]) {
-      const on = syncOp === op;
+      const on = syncProgress?.button === op;
       btn.classList.toggle('busy', on);
-      if (on) { btn.replaceChildren(h('span', { class: 'spin' }), op === 'pull' ? ' Pulling…' : ' Pushing…'); btn.title = op === 'pull' ? 'Pulling…' : 'Pushing…'; }
-      if (syncOp) btn.disabled = true;
+      if (on) {
+        btn.replaceChildren(h('span', { class: 'spin' }), ' ' + syncProgress.label);
+        btn.title = syncProgress.label;
+      }
+      if (syncProgress) btn.disabled = true;
     }
   }
 

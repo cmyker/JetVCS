@@ -166,7 +166,7 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 #commitForm .gen:hover:not(:disabled) { opacity: 1; }
 #commitForm .gen.busy { animation: jg-pulse 1s ease-in-out infinite; opacity: 1; }
 @keyframes jg-pulse { 50% { opacity: .3; } }
-.icon-btn.sync.busy:disabled { opacity: 1; }
+.icon-btn.sync.busy:disabled { opacity: 1; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: jg-spin .8s linear infinite; }
 @keyframes jg-spin { to { transform: rotate(360deg); } }
 #commitForm .split { display: flex; flex: none; }
