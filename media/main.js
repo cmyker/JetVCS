@@ -4,6 +4,8 @@
   const SIDE = document.getElementById('app').dataset.mode === 'side';
   const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', treeClosed: {}, showAll: {} };
   let lastSig = '';
+  let branchPicks = null; // null follows the Log branch filter
+  let branchRoot;
   let S = null;            // last state from extension
   let syncProgress = null;
   let selected = [];       // selected commit hashes (display order)
@@ -93,7 +95,7 @@
   el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: S && S.sync && S.sync.canShare ? 'share' : 'push' }) }, '⇡ Push');
   el.tabs = h('div', { class: 'tabs' }, el.tabLog, el.tabCommit, h('div', { class: 'spacer' }), el.pullBtn, el.pushBtn, el.repoSel);
   el.search = h('input', { type: 'text', placeholder: 'Text or hash', oninput: debounce(() => post({ type: 'setFilter', filter: { search: el.search.value } }), 350) });
-  el.branchSel = h('select', { title: 'Branch', onchange: (e) => post({ type: 'setFilter', filter: { branch: e.target.value || null } }) });
+  el.branchSel = h('select', { title: 'Branch', onchange: (e) => filterBranch(e.target.value || null) });
   el.userSel = h('select', { title: 'User', onchange: (e) => post({ type: 'setFilter', filter: { author: e.target.value } }) });
   // icon + label; the label is hidden in the narrow (side bar) layout
   const tb = (icon, label, title, action) => h('button', { class: 'icon-btn', title, onclick: () => post({ type: 'toolbar', action }) }, h('span', { class: 'ic' }, icon), h('span', { class: 'lbl' }, ' ' + label));
@@ -102,6 +104,7 @@
   el.toolbar = h('div', { class: 'toolbar' }, el.histChip, el.search, h('div', { class: 'filters' }, el.brToggle, el.branchSel, el.userSel), h('div', { class: 'spacer' }),
     h('div', { class: 'acts' }, tb('⤓', 'Fetch', 'Fetch all remotes', 'fetch'), tb('⇄', 'Merge…', 'Merge a branch into the current branch', 'merge'), tb('＋', 'Branch', 'New branch from HEAD', 'newBranch'),
       h('button', { class: 'icon-btn', title: 'Refresh', onclick: () => post({ type: 'refresh' }) }, '↻')));
+  el.comparison = h('div', { class: 'comparison hidden' });
   el.banner = h('div', { class: 'banner hidden' });
   el.branches = h('div', { class: 'pane', id: 'branches' });
   el.rows = h('div', { id: 'rows', tabindex: '0', onscroll: onRowsScroll, onkeydown: onRowsKey });
@@ -115,7 +118,7 @@
   el.sp3 = splitter((dy) => { const H = el.main.clientHeight || 1; ui.dRatio = clamp((detailsH() - dy) / H, 0.2, 0.9); applyWidths(); save(); }, true);
   el.sp2.classList.add('sp-d');
   el.main = h('div', { class: 'main' }, el.branches, el.sp1, el.log, el.sp2, el.sp3, el.details);
-  el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, el.banner, el.main);
+  el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, el.comparison, el.banner, el.main);
 
   el.changes = h('div', { id: 'changes' });
   el.msg = h('textarea', { id: 'msg', rows: 3, placeholder: 'Commit message', oninput: () => { ui.message = el.msg.value; save(); updateCommitButtons(); fitMsg(); } });
@@ -240,7 +243,7 @@
     }
     const nr = document.getElementById('norepo'); if (nr) nr.remove();
     setTab(ui.tab);
-    renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows(); renderChanges();
+    renderComparison(); renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows(); renderChanges();
     // keep selection valid
     const have = new Set(S.commits.map(c => c.hash));
     selected = selected.filter(x => have.has(x));
@@ -248,6 +251,19 @@
     renderDetails();
     renderConflicts();
     layout();
+  }
+
+  function renderComparison() {
+    const pair = S.filter.comparison;
+    el.comparison.classList.toggle('hidden', !pair);
+    el.branchSel.classList.toggle('hidden', !!pair);
+    if (!pair) return;
+    const [base, tip] = pair.names;
+    const send = (type, refs) => post({ type, root: pair.root, refs });
+    put(el.comparison, h('strong', null, `In ${tip} but not in ${base}`),
+      h('button', { disabled: S.missingBranch, onclick: () => send('compareBranches', [...pair.refs].reverse()) }, 'Swap Branches'),
+      h('button', { disabled: S.missingBranch, onclick: () => send('branchFilesDiff', pair.refs) }, 'Show Files Diff'),
+      h('button', { title: 'Close comparison', 'aria-label': 'Close comparison', onclick: () => filterBranch(null) }, '×'));
   }
 
   function renderRepos() {
@@ -316,16 +332,44 @@
   }
 
   // ----- branches -----
+  function filterBranch(branch) {
+    branchPicks = null;
+    post({ type: 'setFilter', filter: { branch } });
+  }
+  function clickBranch(e, b) {
+    if (e.metaKey || e.ctrlKey) {
+      if (!branchPicks) {
+        const first = S.branches.find(item => item.name === S.filter.branch);
+        branchPicks = first ? [first.full] : [];
+      }
+      branchPicks = branchPicks.includes(b.full) ? branchPicks.filter(ref => ref !== b.full) : [...branchPicks, b.full];
+      renderBranches();
+      return;
+    }
+    const branch = S.filter.branch === b.name && (branchPicks?.length || 0) <= 1 ? null : b.name;
+    branchPicks = branch ? [b.full] : [];
+    el.branches.querySelectorAll('[data-branch-ref]').forEach(row =>
+      row.classList.toggle('sel', branchPicks.includes(row.dataset.branchRef)));
+    post({ type: 'setFilter', filter: { branch } });
+  }
   function renderBranches() {
+    const root = S.repos[S.repo].root;
+    if (root !== branchRoot) branchPicks = null;
+    branchRoot = root;
+    if (branchPicks) {
+      const available = new Set(S.branches.map(b => b.full));
+      branchPicks = branchPicks.filter(ref => available.has(ref));
+    }
     const q = ui.branchFilter.toLowerCase();
     const f = h('div', { class: 'filter' }, h('input', { type: 'text', placeholder: 'Search branches', value: ui.branchFilter, oninput: debounce((e) => { ui.branchFilter = e.target.value; const pos = e.target.selectionStart; renderBranches(); const i = el.branches.querySelector('input'); i.focus(); i.setSelectionRange(pos, pos); }, 150) }));
     const kids = [f];
     const match = (n) => !q || n.toLowerCase().includes(q);
     const sel = S.filter.branch;
     const item = (label, b, extra) => h('div', {
-      class: 'b-item' + (extra || '') + (b && b.current ? ' current' : '') + (sel && b && sel === b.name ? ' sel' : ''), title: b ? b.name + (b.upstream ? ' → ' + b.upstream : '') : label,
-      onclick: () => b && post({ type: 'setFilter', filter: { branch: sel === b.name ? null : b.name } }),
-      ondblclick: () => b && !b.current && post({ type: 'branchAction', action: 'checkout', branch: bi(b) }),
+      'data-branch-ref': b.full,
+      class: 'b-item' + (extra || '') + (b && b.current ? ' current' : '') + (b && (branchPicks ? branchPicks.includes(b.full) : sel === b.name) ? ' sel' : ''), title: b ? b.name + (b.upstream ? ' → ' + b.upstream : '') : label,
+      onclick: (e) => b && clickBranch(e, b),
+      ondblclick: (e) => b && !e.ctrlKey && !e.metaKey && !b.current && post({ type: 'branchAction', action: 'checkout', branch: bi(b) }),
       oncontextmenu: (e) => { e.preventDefault(); b && branchMenu(e, b); }
     }, h('span', null, b && b.current ? '★' : b ? '⎇' : '·'), h('span', { class: 'nm' }, label), b && b.track ? h('span', { class: 'trk' }, trackTxt(b.track)) : null);
     const group = (key, title, count, content) => {
@@ -347,7 +391,7 @@
       return [...out, ...flat.map(b => item(nameOf(b), b, extra))];
     };
     const cur = S.current;
-    kids.push(h('div', { class: 'b-item current', title: 'HEAD', onclick: () => post({ type: 'setFilter', filter: { branch: sel === 'HEAD' ? null : 'HEAD' } }) }, h('span', null, '★'), h('span', { class: 'nm' }, cur.detached ? `HEAD (detached ${cur.name})` : `HEAD (${cur.name})`)));
+    kids.push(h('div', { class: 'b-item current', title: 'HEAD', onclick: () => filterBranch(sel === 'HEAD' ? null : 'HEAD') }, h('span', null, '★'), h('span', { class: 'nm' }, cur.detached ? `HEAD (detached ${cur.name})` : `HEAD (${cur.name})`)));
     const local = S.branches.filter(b => !b.remote && match(b.name));
     group('local', 'Local', local.length, folders('l:', local, b => b.name, ''));
     const remote = S.branches.filter(b => b.remote && match(b.name));
@@ -364,6 +408,19 @@
   function branchMenu(e, b) {
     const cur = S.current.name;
     const root = S.repos[S.repo].root;
+    if (branchPicks?.length > 1 && branchPicks.includes(b.full)) {
+      const refs = [...branchPicks];
+      const action = type => () => post({ type, refs, root });
+      menu(e, [
+        { label: 'Compare Branches', run: action('compareBranches'), off: refs.length !== 2 },
+        { label: 'Show Files Diff', run: action('branchFilesDiff'), off: refs.length !== 2 }
+      ]);
+      return;
+    }
+    if (branchPicks?.length > 1) {
+      branchPicks = [b.full];
+      renderBranches();
+    }
     const cb = (a) => () => post({ type: 'branchAction', action: a, branch: bi(b), full: b.full, root });
     menu(e, [
       { label: 'Checkout', run: cb('checkout'), off: b.current },
@@ -419,7 +476,12 @@
         svg, h('div', { class: 'subj', title: c.subject }, ...badges, h('span', { class: 'st-txt' }, c.subject)), h('div', { class: 'au', title: c.email }, c.author), h('div', { class: 'dt', title: fmtDate(c.date) }, shortDate(c.date)), h('div', { class: 'rel' }, relDate(c.date)));
     });
     if (S.hasMore) kids.push(h('div', { class: 'more' }, h('button', { class: 'secondary', onclick: () => post({ type: 'loadMore' }) }, 'Load more commits')));
-    if (!S.commits.length) kids.push(h('div', { class: 'empty' }, 'No commits to show.'));
+    if (!S.commits.length) {
+      let message = 'No commits to show.';
+      if (S.missingBranch) message = 'A compared branch is no longer available.';
+      else if (S.filter.comparison && !S.filter.search && !S.filter.author) message = 'No commits unique to this branch.';
+      kids.push(h('div', { class: 'empty' }, message));
+    }
     el.rows.replaceChildren(...kids);
     el.rows.scrollTop = top;
   }

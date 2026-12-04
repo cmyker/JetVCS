@@ -24,6 +24,8 @@ async function main() {
     const executable = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCode();
     const f = fixture();
     f.local('branch', 'no-upstream');
+    const topic = f.local('commit-tree', f.local('write-tree'), '-p', f.original, '-m', 'Topic-only change');
+    f.local('branch', 'review/topic', topic);
     let child, browser, page;
     try {
         const userData = path.join(f.dir, 'profile');
@@ -103,6 +105,28 @@ async function main() {
             remote.closeAllConnections();
             remote.close();
         }
+        // Compare two inactive branches in a dirty workspace and verify both directions.
+        await row('main').click();
+        await row('review/topic').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+        await row('main').click({ button: 'right' });
+        await view.getByText('Compare Branches', { exact: true }).click();
+        await view.getByText('In review/topic but not in main', { exact: true }).waitFor();
+        const subjects = view.locator('#rows .st-txt');
+        assert.deepEqual(await subjects.allTextContents(), ['Topic-only change']);
+        await view.getByRole('button', { name: 'Swap Branches' }).click();
+        await view.getByText('In main but not in review/topic', { exact: true }).waitFor();
+        assert.deepEqual(await subjects.allTextContents(), ['Incoming commit']);
+        await view.getByRole('button', { name: 'Show Files Diff' }).click();
+        const changedFile = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'tracked' });
+        await changedFile.click();
+        const diff = page.locator('.monaco-diff-editor').first();
+        await diff.waitFor();
+        await diff.locator('.original .view-line').filter({ hasText: 'staged' }).first().waitFor();
+        await diff.locator('.modified .view-line').filter({ hasText: 'original' }).first().waitFor();
+        await view.getByRole('button', { name: 'Close comparison' }).click();
+        await view.locator('.comparison').waitFor({ state: 'hidden' });
+        assert.deepEqual(f.editorState(), before);
+        console.log('Verified two-branch selection, both commit ranges, and committed file diff.');
         console.log('Verified branch update, toolbar progress, success and failure cleanup, and preserved workspace.');
     } catch (error) {
         for (const frame of page?.frames() || []) {

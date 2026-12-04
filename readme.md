@@ -8,6 +8,10 @@ In **Log → Local**, right-click an inactive branch such as `main` and choose *
 
 An up-to-date or locally ahead branch needs no change. If the branches have diverged, JetGit reports that you need to choose how to integrate them. Configure a tracking branch to enable the action. If another worktree holds the branch, JetGit reports its path so you can update it there. **Pull** on the active branch still follows the configured pull strategy.
 
+## Compare two branches
+
+In **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Windows/Linux and click the second. Right-click either selected branch and choose **Compare Branches**. The log shows commits reachable from the second branch only. Use **Swap Branches** to see commits unique to the first. **Show Files Diff** opens a file picker and a read-only diff between the committed branch tips. Local branches and remote-tracking branches can be compared without checking them out.
+
 ## Included tools
 
 - **Log tab**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.

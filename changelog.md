@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Select two branches to compare their commit histories in the Log, swap direction, or open a committed file diff.
+
 ## 0.3.2
 
 - Show a rotating spinner and the branch name in the toolbar while **Update** runs.

@@ -27,6 +27,8 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 .icon-btn { padding: 2px 6px; }
 .tabs .sync { margin-left: 2px; white-space: nowrap; }
 
+.comparison { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.comparison strong { overflow-wrap: anywhere; margin-right: auto; }
 .banner { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--vscode-inputValidation-warningBackground); border-bottom: 1px solid var(--vscode-inputValidation-warningBorder); flex: none; flex-wrap: wrap; }
 .banner .files { opacity: .9; }
 .banner a { color: var(--vscode-textLink-foreground); cursor: pointer; margin-right: 8px; }
