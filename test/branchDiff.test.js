@@ -29,3 +29,23 @@ test('compares committed trees across local and remote refs, including renames a
     assert.deepEqual(await f.git.filesBetween(remoteTip, remoteTip), []);
     assert.deepEqual(f.editorState(), before);
 });
+
+test('reviews a feature edit against its ancestor when the other branch deleted the file', async t => {
+    const f = fixture();
+    t.after(f.cleanup);
+    const before = f.editorState();
+    const feature = f.local('commit-tree', f.local('write-tree'), '-p', f.original, '-m', 'Edit tracked');
+    const emptyTree = f.local('mktree');
+    const main = f.local('commit-tree', emptyTree, '-p', f.original, '-m', 'Remove tracked');
+    const review = await f.git.branchFileComparison(main, feature, 'changes');
+    assert.equal(review.leftHash, f.original);
+    assert.deepEqual(review.files, [{ status: 'M', path: 'tracked' }]);
+    assert.equal((await f.git.showBytes(review.leftHash, 'tracked')).toString(), 'original\n');
+    assert.equal((await f.git.showBytes(feature, 'tracked')).toString(), 'staged\n');
+    assert.deepEqual((await f.git.branchFileComparison(feature, main, 'changes')).files, [{ status: 'D', path: 'tracked' }]);
+    assert.deepEqual((await f.git.branchFileComparison(main, feature, 'tips')).files, [{ status: 'A', path: 'tracked' }]);
+    const unrelated = f.local('commit-tree', emptyTree, '-m', 'Independent history');
+    await assert.rejects(f.git.branchFileComparison(unrelated, feature, 'changes'), /common ancestor/);
+    await assert.rejects(f.git.showBytes(feature, 'absent'));
+    assert.deepEqual(f.editorState(), before);
+});

@@ -122,6 +122,9 @@ async function main() {
         await view.getByRole('button', { name: 'Show Files Diff' }).click();
         const files = view.getByRole('region', { name: 'Branch file comparison' });
         const filter = files.getByRole('textbox', { name: 'Filter changed files' });
+        await files.getByText('Changes on main since its common ancestor with review/topic', { exact: true }).waitFor();
+        await files.getByText('No file differences between these revisions.').waitFor();
+        await files.getByRole('combobox', { name: 'Comparison basis' }).selectOption('tips');
         await files.getByText('review/topic → main', { exact: true }).waitFor();
         const folder = files.locator('button.dirrow[title="docs/guide"]');
         const treeToggle = files.getByRole('button', { name: 'Tree', exact: true });
@@ -184,6 +187,29 @@ async function main() {
         await files.getByText('No file differences between these revisions.').waitFor();
         await filter.press('Escape');
         await files.waitFor({ state: 'hidden' });
+        // The base removed a shared file after the fork. The topic edited that file.
+        const removed = f.local('commit-tree', f.local('mktree'), '-p', f.original, '-m', 'Remove tracked');
+        f.local('branch', 'removed-on-base', removed);
+        await view.locator('button[title="Refresh"]').click();
+        await row('removed-on-base').click();
+        await row('review/topic').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+        await row('review/topic').click({ button: 'right' });
+        await view.locator('.menu').getByText('Show Files Diff', { exact: true }).click();
+        await files.locator('button[title="tracked"] .st-M').waitFor();
+        await files.locator('button[title="tracked"]').click();
+        const editor = page.locator('.monaco-diff-editor:visible');
+        await editor.locator('.original .view-line').filter({ hasText: 'original' }).first().waitFor();
+        await editor.locator('.modified .view-line').filter({ hasText: 'staged' }).first().waitFor();
+        await files.getByRole('button', { name: 'Swap Branches' }).click();
+        await files.locator('button[title="tracked"] .st-D').waitFor();
+        await files.getByRole('button', { name: 'Back to Log' }).click();
+        // Direct comparison reviews the checked-out branch even if it was selected first.
+        await row('feature').click();
+        await row('review/topic').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+        await row('feature').click({ button: 'right' });
+        await view.locator('.menu').getByText('Show Files Diff', { exact: true }).click();
+        await files.getByText('Changes on feature since its common ancestor with review/topic', { exact: true }).waitFor();
+        await files.getByText('No file differences between these revisions.').waitFor();
         assert.deepEqual(f.editorState(), before);
         console.log('Verified inline file comparison, filtering, repeated previews and identical trees.');
         console.log('Verified two-branch selection, both commit ranges, and committed file diff.');

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Review file changes from the branches’ common ancestor, with the same revisions used in the file list and editor. Swap direction or choose Branch tips for a direct comparison.
+
 ## 0.4.3
 
 - Show changed files by folder when comparing branches. Switch between Tree and List in the comparison header.
