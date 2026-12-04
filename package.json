@@ -1,0 +1,240 @@
+{
+  "name": "jet-git",
+  "displayName": "JetVS Git",
+  "description": "JetBrains-style Git log, branches, commit and merge tool window for VS Code",
+  "version": "0.2.11",
+  "publisher": "jetvs",
+  "license": "MIT",
+  "icon": "media/jet-logo.png",
+  "galleryBanner": {
+    "color": "#E4572E",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/khiemnd5/vcs-jetvs"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "jetGit",
+          "title": "Jet Git",
+          "icon": "media/jet-icon.svg"
+        }
+      ],
+      "activitybar": [
+        {
+          "id": "jetGitSide",
+          "title": "Jet Git",
+          "icon": "media/jet-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "jetGit": [
+        {
+          "type": "webview",
+          "id": "jetGit.log",
+          "name": "Log"
+        }
+      ],
+      "jetGitSide": [
+        {
+          "type": "webview",
+          "id": "jetGit.side",
+          "name": "Git"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "jetGit.focus",
+        "title": "Jet Git: Open Log"
+      },
+      {
+        "command": "jetGit.refresh",
+        "title": "Jet Git: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "jetGit.fetch",
+        "title": "Jet Git: Fetch"
+      },
+      {
+        "command": "jetGit.pull",
+        "title": "Jet Git: Pull"
+      },
+      {
+        "command": "jetGit.push",
+        "title": "Jet Git: Push"
+      },
+      {
+        "command": "jetGit.share",
+        "title": "Jet Git: Share Project on GitHub…"
+      },
+      {
+        "command": "jetGit.merge",
+        "title": "Jet Git: Merge…"
+      },
+      {
+        "command": "jetGit.resolveConflicts",
+        "title": "Jet Git: Resolve Conflicts…"
+      },
+      {
+        "command": "jetGit.generateCommitMessage",
+        "title": "Jet Git: Generate Commit Message"
+      },
+      {
+        "command": "jetGit.historyForSelection",
+        "title": "Show Git History for Selection",
+        "category": "Jet Git"
+      },
+      {
+        "command": "jetGit.localHistoryForSelection",
+        "title": "Show Local History for Selection",
+        "category": "Jet Git"
+      },
+      {
+        "command": "jetGit.historyForFile",
+        "title": "Show Git History for File",
+        "category": "Jet Git"
+      },
+      {
+        "command": "jetGit.revealInFinder",
+        "title": "Reveal in Finder",
+        "category": "Jet Git"
+      },
+      {
+        "command": "jetGit.openRevFile",
+        "title": "Open File",
+        "category": "Jet Git",
+        "icon": "$(go-to-file)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "jetGit.focus",
+        "key": "alt+9",
+        "mac": "cmd+9"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "jetGit.refresh",
+          "when": "view == jetGit.log",
+          "group": "navigation"
+        },
+        {
+          "command": "jetGit.refresh",
+          "when": "view == jetGit.side",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "jetGit.editor",
+          "group": "9_jetgit@1",
+          "when": "resourceScheme == file"
+        }
+      ],
+      "jetGit.editor": [
+        {
+          "command": "jetGit.historyForSelection",
+          "group": "1_history@1",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "jetGit.localHistoryForSelection",
+          "group": "1_history@2",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "jetGit.historyForFile",
+          "group": "2_file@1"
+        },
+        {
+          "command": "jetGit.revealInFinder",
+          "group": "2_file@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "jetGit.historyForSelection",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "jetGit.localHistoryForSelection",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "jetGit.historyForFile",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "jetGit.openRevFile",
+          "when": "resourceScheme == jetgit && jetGit.revFileExists"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "jetGit.openRevFile",
+          "group": "navigation@-10",
+          "when": "resourceScheme == jetgit && jetGit.revFileExists"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Jet Git",
+      "properties": {
+        "jetGit.pullStrategy": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "rebase",
+            "ff-only"
+          ],
+          "default": "merge",
+          "description": "How Pull integrates upstream changes."
+        },
+        "jetGit.smartCommit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Commit all changes when there are no staged changes, without asking."
+        }
+      }
+    },
+    "submenus": [
+      {
+        "id": "jetGit.editor",
+        "label": "Jet Git"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "npm run compile && node out/test/run.js && node test/webview.js",
+    "package": "vsce package --allow-missing-repository",
+    "install-local": "npm run compile && vsce package --allow-missing-repository -o jet-git.vsix && code --install-extension jet-git.vsix --force"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "jsdom": "^29.1.1",
+    "typescript": "^5.4.0"
+  }
+}

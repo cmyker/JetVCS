@@ -1,0 +1,76 @@
+# Changelog
+
+## 0.2.11
+
+- Commit tab: clicking (or right-clicking) a file in Changes / Staged Changes / Merge Changes now marks it as selected, and the selection stays after the list refreshes.
+- Badge: the changed-file count on the Jet Git icon updates while the view is hidden (only `git status` runs then, not the whole log), and is shown right away when the view opens again.
+
+## 0.2.10
+
+- AI commit message: the first generation after VS Code starts no longer falls back to the file-list template. It waits for model providers (Copilot etc.) to finish registering their models instead of taking the first, empty or small-models-only list, and if the chosen model refuses the request (not enabled, quota) it tries the next strongest one.
+
+## 0.2.9
+
+- AI commit message: describes **what the change is for** instead of listing edited files. The model now sees each change together with its whole enclosing function (lock files and build output are left out), new untracked files with their content, and the branch name; a stronger chat model is preferred over mini/flash ones, and file-list subjects in the history are no longer copied as examples.
+- AI commit message: when no model is available, a warning says why (e.g. not signed in to Copilot) instead of silently filling in a file-list template; the fallback is now a one-line starting point without a per-file body.
+- Pull / Push: the button shows a spinner and "Pulling…" / "Pushing…" while it runs, and both buttons are disabled until it finishes.
+- Commit: committed files leave Changes / Staged right away instead of after the push.
+- Log: the details pane only appears once a commit is selected, leaving the full width to the log otherwise.
+
+## 0.2.8
+
+- New: **Reveal in Finder** in the editor context menu (Jet Git submenu) opens the current file in Finder / File Explorer.
+- Details: the details pane can be dragged wider (it always leaves the log at least ~320px instead of being capped at half the view).
+- Changes: file names keep their full width (up to 75% of the row) instead of being truncated before the folder path.
+
+## 0.2.7
+
+- New: the Git view **adapts its layout to the available width** so the commit list always stays readable: three columns when there is room, the branch list **slides over the log** (⎇ Branches) at medium widths, and the vertical side-bar layout when narrow. The ⎇ button can also hide the branch column in the wide layout; the details pane never takes more than half the view.
+- New: **branch folders** — prefixed branches (`claude/…`, `feature/…`) are grouped into collapsible folders with a count; large folders start collapsed, the one with the current branch starts open.
+- New: **List / Tree** switch for Changes and Staged Changes in the Commit tab; in Tree view folders have their own Stage / Unstage / Discard actions.
+- Log: the graph squeezes its lanes (max ~120px) instead of taking the subject's space; `origin/x` next to local `x` (and `origin/HEAD`) fold into one badge; at most 2 badges per row and they shrink before the subject; compact dates (`Today 17:13`, `09/10 18:59`); the Author column gives way first, then hides when the log is narrow.
+- Details: one compact meta line (hash · author · date, click the hash to copy it); long commit messages are folded with **Show more**, so the changed files stay in view.
+- Commit tab: the message box and Commit button are always on top of the change list (also in a wide panel) and grow with the message instead of filling the height.
+- New: **Push rejected** (remote has new commits) offers Merge or Rebase, then pushes again (your `jetGit.pullStrategy` is offered first), like JetBrains.
+- Toolbar: removed the duplicate Pull / Push buttons (they stay in the tab bar on every tab).
+
+## 0.2.6
+
+- New: colored **file type chips** (TS, JS, PY, CSS, `{}`…) next to every file in Changes / Staged Changes and in commit details, so languages are easy to tell apart.
+- New: the Jet Git icon (activity bar and panel tab) shows a **badge with the number of changed files** (Changes + Staged); the tooltip splits the two.
+- Perf: committing large change sets is much faster — the "anything staged?" check uses `git diff --cached --quiet` instead of a full numstat, stage / unstage / discard of many files pass paths via stdin (no huge command lines), overlapping refreshes are coalesced, the author list (`shortlog --all`) is cached, and the Changes list renders the first 300 files per section with a "Show more" button.
+
+## 0.2.5
+
+- New: **Share Project on GitHub** (like JetBrains). When the repository has no remote, Push becomes **Share**: pick the owner (you or an organization), repository name, **Private / Public**, remote name and description; JetVS creates the GitHub repository, adds the remote, offers an initial commit if there is none, and pushes with upstream. Also available from the command palette, the commit balloon, and the "No Git repository" screen (runs `git init` first).
+
+## 0.2.4
+
+- Fix: images and other binary files (PDF, media…) can be opened from the Commit tab and from commit history; image changes open as a side-by-side image diff.
+
+## 0.2.3
+
+- Fix: commit details and the merge banner showed the word "null" (e.g. under a commit subject without a body).
+- Fix: in the vertical layout on a short side bar, the details pane could push the log out of view.
+
+## 0.2.2
+
+- **Open File** button in the editor title of Jet Git diff / revision editors: opens the working file at the line you are viewing (mapped through later edits). Shown only when the file exists in the current branch.
+
+## 0.2.1
+
+- Editor context menu **Jet Git ›** Show Git History for Selection (`git log -L`, log filtered to those commits), Show Local History for Selection (VS Code local history entries that changed the selected lines), Show Git History for File.
+- Commit details: **↗** opens the current file at the lines that commit changed (tracked through later edits); shown only when the file exists in the current branch.
+
+## 0.2.0
+
+- **Merge**: Merge… dialog (branch picker, `--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--no-verify`, `--allow-unrelated-histories`, `-m`) from the toolbar, branch menu and `Jet Git: Merge…`.
+- **Conflicts** (JetBrains-style): Conflicts dialog with Accept Yours / Accept Theirs / Merge…, and a three-pane merge window (Your version | Result | Changes from) with per-change apply/ignore, apply all non-conflicting, F7 navigation and an editable result.
+- **Commit tab**: VS Code-style Merge Changes / Staged Changes / Changes with hover actions; compact message box with ✨ generate (staged changes, or all changes when nothing is staged) and a split Commit ▾ button (Commit and Push, Amend); offer to stage all when nothing is staged (`jetGit.smartCommit`).
+- **Push / Pull** always visible in the tab bar with ahead/behind counts; "Committed — Push" notification after a commit.
+- **Log**: changed files as List or Tree; vertical (side bar) layout with details below the log (3/4 height, resizable), branch drawer, compact rows with relative dates, long branch names truncated with `+N` overflow.
+- New icon.
+
+## 0.1.0
+
+- Initial release: JetBrains-style log with graph, branches, commit details, commit context menu actions, commit tab with AI message generation.
