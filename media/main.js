@@ -2,7 +2,7 @@
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
   const SIDE = document.getElementById('app').dataset.mode === 'side';
-  const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', treeClosed: {}, showAll: {} };
+  const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', compareView: saved.compareView || 'tree', treeClosed: Object.create(null), showAll: {} };
   let lastSig = '';
   let branchPicks = null; // null follows the Log branch filter
   let branchRoot;
@@ -63,7 +63,7 @@
     return h('span', { class: 'fic', style: `--fc:${color}`, title: label ? label + ' file' : 'File' }, label || '·');
   }
 
-  const save = () => vscode.setState({ tab: ui.tab, message: ui.message, wBranches: ui.wBranches, wDetails: ui.wDetails, hideBranches: ui.hideBranches, dRatio: ui.dRatio, collapsed: ui.collapsed, fileView: ui.fileView, chgView: ui.chgView });
+  const save = () => vscode.setState({ tab: ui.tab, message: ui.message, wBranches: ui.wBranches, wDetails: ui.wDetails, hideBranches: ui.hideBranches, dRatio: ui.dRatio, collapsed: ui.collapsed, fileView: ui.fileView, chgView: ui.chgView, compareView: ui.compareView });
   const post = (m) => vscode.postMessage(m);
 
   function h(tag, attrs, ...kids) {
@@ -120,12 +120,21 @@
   el.sp2.classList.add('sp-d');
   el.main = h('div', { class: 'main' }, el.branches, el.sp1, el.log, el.sp2, el.sp3, el.details);
   el.fileHeading = h('strong');
-  el.fileFilter = h('input', { type: 'text', placeholder: 'Filter changed files', 'aria-label': 'Filter changed files', oninput: renderBranchFiles });
+  el.fileFilter = h('input', { type: 'text', placeholder: 'Filter changed files', 'aria-label': 'Filter changed files', oninput: () => {
+    fileComparison.filteredClosed = Object.create(null);
+    renderBranchFiles();
+  } });
+  el.fileModes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Changed file layout' },
+    ...['list', 'tree'].map(mode => h('button', { 'data-mode': mode, onclick: () => {
+      ui.compareView = mode;
+      save();
+      renderBranchFiles();
+    } }, mode === 'tree' ? 'Tree' : 'List')));
   el.fileList = h('div', { class: 'branch-file-list' });
   el.filePane = h('section', { class: 'branch-files', 'aria-label': 'Branch file comparison', onkeydown: onBranchFilesKey },
     h('div', { class: 'branch-files-bar' },
       h('button', { 'aria-label': 'Back to Log', onclick: () => closeBranchFiles(true) }, '← Log'),
-      el.fileHeading, el.fileFilter), el.fileList);
+      el.fileHeading, el.fileModes, el.fileFilter), el.fileList);
   el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, el.comparison, el.banner, el.main, el.filePane);
 
   el.changes = h('div', { id: 'changes' });
@@ -224,7 +233,7 @@
       case 'state': { const sig = JSON.stringify(m.state); if (sig === lastSig) break; lastSig = sig; S = m.state; render(); break; }
       case 'branchFiles':
         if (fileComparison && fileComparison.id === m.id) {
-          fileComparison.files = m.files;
+          fileComparison.files = m.files?.map((file, index) => ({ ...file, index }));
           fileComparison.error = m.error;
           renderBranchFiles();
         }
@@ -287,7 +296,7 @@
 
   function showBranchFiles(root, refs) {
     const names = refs.map(ref => S.branches.find(b => b.full === ref)?.name || ref);
-    fileComparison = { id: crypto.randomUUID(), root, selected: null };
+    fileComparison = { id: crypto.randomUUID(), root, selected: null, closed: Object.create(null), filteredClosed: Object.create(null) };
     el.fileHeading.textContent = names.join(' → ');
     el.fileFilter.value = '';
     el.logTab.classList.add('browsing-files');
@@ -308,18 +317,35 @@
   function renderBranchFiles() {
     const { files, selected, error, id } = fileComparison;
     const query = el.fileFilter.value.trim().toLowerCase();
-    const rows = [];
-    files?.forEach((file, index) => {
-      const label = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
-      if (!label.toLowerCase().includes(query)) return;
-      rows.push(h('button', { class: 'file' + (index === selected ? ' sel' : ''), title: label,
+    const tree = ui.compareView === 'tree';
+    for (const button of el.fileModes.children) {
+      const active = button.dataset.mode === ui.compareView;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    const matching = (files || []).filter(file => file.path.toLowerCase().includes(query) || file.oldPath?.toLowerCase().includes(query));
+    function row(file, depth) {
+      const name = tree ? file.path.slice(file.path.lastIndexOf('/') + 1) : file.path;
+      const title = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
+      return h('button', { class: 'file' + (file.index === selected ? ' sel' : ''), title,
+        style: tree ? `padding-left:${4 + depth * 14}px` : undefined,
         onclick: (event) => {
-          fileComparison.selected = index;
+          fileComparison.selected = file.index;
           el.fileList.querySelector('.sel')?.classList.remove('sel');
           event.currentTarget.classList.add('sel');
-          post({ type: 'openBranchDiffFile', id, index });
-        } }, h('span', { class: 'st st-' + file.status }, file.status), h('span', { class: 'fn' }, label)));
-    });
+          post({ type: 'openBranchDiffFile', id, index: file.index });
+        } }, h('span', { class: 'st st-' + file.status }, file.status),
+        h('span', { class: 'fn' }, file.oldPath ? `${file.oldPath} → ${name}` : name));
+    }
+    const rows = tree ? fileTree(matching, {
+      row, folderButtons: true, closedDirs: query ? fileComparison.filteredClosed : fileComparison.closed,
+      rerender: key => {
+        const top = el.fileList.scrollTop;
+        renderBranchFiles();
+        el.fileList.scrollTop = top;
+        el.fileList.querySelector(`.dirrow[title="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+      }
+    }) : matching.map(file => row(file));
     const message = error || (!files ? 'Loading changed files…' : files.length ? 'No matching files.' : 'No file differences between these revisions.');
     put(el.fileList, rows.length ? rows : h('div', { class: 'empty', role: 'status' }, message));
     el.fileList.scrollTop = 0;
@@ -328,7 +354,7 @@
   function onBranchFilesKey(e) {
     const first = el.fileList.querySelector('button');
     if (e.key === 'Escape') closeBranchFiles(true);
-    else if (e.target === el.fileFilter && e.key === 'Enter') first?.click();
+    else if (e.target === el.fileFilter && e.key === 'Enter') el.fileList.querySelector('button:not(.dirrow)')?.click();
     else if (e.target === el.fileFilter && e.key === 'ArrowDown') first?.focus();
     else if (el.fileList.contains(e.target) && e.key === 'ArrowDown') e.target.nextElementSibling?.focus();
     else if (el.fileList.contains(e.target) && e.key === 'ArrowUp') (e.target.previousElementSibling || el.fileFilter).focus();
@@ -713,8 +739,12 @@
     const walk = (n, depth, prefix) => {
       for (const [k, v] of [...n.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
         const c = compact(k, v), key = prefix + c.name;
-        const closed = !!ui.treeClosed[(opts.ns || '') + key];
-        out.push(h('div', { class: 'file dirrow', style: `padding-left:${indent + depth * 14}px`, title: key, onclick: () => { ui.treeClosed[(opts.ns || '') + key] = !closed; opts.rerender(); } },
+        const collapsed = opts.closedDirs || ui.treeClosed;
+        const stateKey = (opts.ns || '') + key;
+        const closed = !!collapsed[stateKey];
+        out.push(h(opts.folderButtons ? 'button' : 'div', { class: 'file dirrow', style: `padding-left:${indent + depth * 14}px`, title: key,
+          'aria-expanded': opts.folderButtons ? String(!closed) : undefined,
+          onclick: () => { collapsed[stateKey] = !closed; opts.rerender(key); } },
           h('span', { class: 'tw' }, closed ? '▸' : '▾'), h('span', { class: 'folder' }, '📁'), h('span', { class: 'fn' }, c.name), h('span', { class: 'dir' }, String(count(c.n))),
           opts.dirActs ? h('div', { class: 'spacer' }) : null, opts.dirActs ? h('span', { class: 'acts' }, opts.dirActs(all(c.n))) : null));
         if (!closed) walk(c.n, depth + 1, key + '/');
