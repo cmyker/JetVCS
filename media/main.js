@@ -372,7 +372,8 @@
       { label: `Rebase '${cur}' onto '${b.name}'`, run: cb('rebase'), off: b.current },
       '-',
       b.current || b.remote ? { label: 'Pull', run: cb('pull'), off: b.remote } :
-        { label: 'Update from Upstream', run: cb('update'), off: !b.upstream, title: b.upstream ? 'Fast-forward from ' + b.upstream : 'Configure an upstream first' },
+        { label: 'Update', run: cb('update'), off: !b.upstream,
+          title: b.upstream ? `Fetch from '${b.upstream}' and fast-forward '${b.name}' if possible.` : 'Configure a tracked branch to enable Update.' },
       { label: 'Push…', run: cb('push'), off: b.remote },
       { label: 'Force Push (with lease)…', run: cb('forcePush'), off: !b.current || b.remote },
       { label: 'Fetch', run: cb('fetch') },

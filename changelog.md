@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Rename the inactive branch action to **Update** and show the tracked and selected branch names in its tooltip.
+
 ## 0.3.0 — JetGit
 
 - Update inactive local branches from their configured upstream through the Log branch menu.

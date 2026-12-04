@@ -59,14 +59,16 @@ async function main() {
         assert.ok(await view.locator('.mi:not(.off)').getByText('Pull', { exact: true }).count());
         await view.locator('.menu').press('Escape');
         await row('no-upstream').click({ button: 'right' });
-        assert.ok(await view.locator('.mi.off').getByText('Update from Upstream', { exact: true }).count());
+        assert.ok(await view.locator('.mi.off').getByText('Update', { exact: true }).count());
         await view.locator('.menu').press('Escape');
         await row('release').click({ button: 'right' });
         assert.ok(await view.locator('.mi.off').getByText('Pull', { exact: true }).count());
         await view.locator('.menu').press('Escape');
         const before = f.editorState();
         await row('main').click({ button: 'right' });
-        await view.getByText('Update from Upstream', { exact: true }).click();
+        const update = view.locator('.mi').filter({ has: view.getByText('Update', { exact: true }) });
+        assert.equal(await update.getAttribute('title'), "Fetch from 'team/release' and fast-forward 'main' if possible.");
+        await update.click();
         await waitFor('main to advance', () => f.local('rev-parse', 'main') === f.tip);
         await page.getByText('Updated main from team/release.', { exact: true }).first().waitFor();
         await waitFor('refreshed commit log', () => view.getByText('Incoming commit', { exact: true }).count());

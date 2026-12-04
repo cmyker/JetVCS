@@ -2,7 +2,7 @@
   "name": "jetgit",
   "displayName": "JetGit",
   "description": "JetBrains-style Git log, branches, commit and merge tool window for VS Code",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "cmyker",
   "license": "MIT",
   "icon": "media/jet-logo.png",
