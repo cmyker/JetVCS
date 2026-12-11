@@ -1,6 +1,7 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
+  const REVIEW = document.getElementById('app').dataset.mode === 'commit';
   const SIDE = document.getElementById('app').dataset.mode === 'side';
   const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', compareView: saved.compareView || 'tree', treeClosed: Object.create(null), showAll: {} };
   let lastSig = '';
@@ -64,7 +65,7 @@
   }
 
   const save = () => vscode.setState({ tab: ui.tab, message: ui.message, wBranches: ui.wBranches, wDetails: ui.wDetails, hideBranches: ui.hideBranches, dRatio: ui.dRatio, collapsed: ui.collapsed, fileView: ui.fileView, chgView: ui.chgView, compareView: ui.compareView });
-  const post = (m) => vscode.postMessage(m);
+  const post = (m) => vscode.postMessage(REVIEW ? { root: S?.repos?.[S.repo]?.root, ...m } : m);
 
   function h(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -90,7 +91,7 @@
   const app = document.getElementById('app');
   const el = {};
   el.tabLog = h('div', { class: 'tab', onclick: () => setTab('log') }, 'Log');
-  el.tabCommit = h('div', { class: 'tab', onclick: () => setTab('commit') }, 'Commit', h('span', { class: 'count hidden' }));
+  el.tabCommit = h('div', { class: 'tab', onclick: () => SIDE ? setTab('commit') : post({ type: 'openCommitView' }) }, 'Commit', h('span', { class: 'count hidden' }));
   el.repoSel = h('select', { class: 'hidden', onchange: (e) => post({ type: 'selectRepo', index: +e.target.value }) });
   el.pullBtn = h('button', { class: 'icon-btn sync', title: 'Pull', onclick: () => post({ type: 'toolbar', action: 'pull' }) }, '⇣ Pull');
   el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: S && S.sync && S.sync.canShare ? 'share' : 'push' }) }, '⇡ Push');
@@ -160,6 +161,17 @@
     h('div', { class: 'split' }, el.btnCommit, el.btnMore), el.amendChip);
   el.commitTab = h('div', { id: 'commitTab', class: 'hidden' }, el.changes, el.commitForm);
 
+  const review = REVIEW ? createCommitReview({ h, post, changes: el.changes }) : null;
+  if (REVIEW) {
+    el.reviewAmend = h('input', { type: 'checkbox', onchange: e => setAmend(e.target.checked) });
+    el.reviewPush = h('button', { class: 'secondary', onclick: () => doCommit(true) }, 'Commit and Push…');
+    el.btnMore.replaceWith(el.reviewPush);
+    el.commitForm.prepend(h('label', {}, el.reviewAmend, ' Amend last commit'));
+    el.commitTab.replaceChildren(h('section', { class: 'review-sidebar' }, el.changes, el.commitForm), review.pane);
+    el.reviewBranch = h('strong');
+    el.tabs.replaceChildren(el.reviewBranch, h('div', { class: 'spacer' }), el.repoSel,
+      h('button', { onclick: () => post({ type: 'refresh' }) }, 'Refresh'));
+  }
   app.append(el.tabs, el.logTab, el.commitTab);
   // close the branch drawer when clicking outside it
   el.main.addEventListener('mousedown', (e) => { if (ui.showBranches && overlay() && !el.branches.contains(e.target)) { ui.showBranches = false; layout(); } });
@@ -195,6 +207,7 @@
   //  narrow — side bar: log on top, details below, branches as a drawer
   const LOG_MIN = 460;
   function layout() {
+    if (REVIEW) { fitMsg(); return; }
     const W = app.clientWidth;
     const narrow = W > 0 && W < 640;
     const drawer = !narrow && W > 0 && W - ui.wBranches - (selected.length ? detailsW() : 0) - 8 < LOG_MIN;
@@ -225,6 +238,7 @@
     return sp;
   }
   function setTab(t) {
+    if (REVIEW) t = 'commit';
     ui.tab = t; save();
     el.tabLog.classList.toggle('active', t === 'log');
     el.tabCommit.classList.toggle('active', t === 'commit');
@@ -238,7 +252,9 @@
   window.addEventListener('message', (ev) => {
     const m = ev.data;
     switch (m.type) {
-      case 'state': { const sig = JSON.stringify(m.state); if (sig === lastSig) break; lastSig = sig; S = m.state; render(); break; }
+      case 'state': { const sig = JSON.stringify(m.state); if (sig === lastSig) { if (REVIEW && !S.noRepo) review.refreshPreview(); break; } lastSig = sig; S = m.state; render(); break; }
+      case 'reviewPreview': review?.receive(m); break;
+      case 'reviewDone': review?.done(); break;
       case 'branchFiles':
         if (fileComparison && fileComparison.id === m.id) {
           fileComparison.files = m.files?.map((file, index) => ({ ...file, index }));
@@ -247,8 +263,8 @@
         }
         break;
       case 'details': details = m.details; renderDetails(); break;
-      case 'setMessage': if (m.force || !el.msg.value.trim()) { el.msg.value = m.message; ui.message = m.message; save(); updateCommitButtons(); fitMsg(); } break;
-      case 'syncing': syncProgress = m.progress; if (S && S.filter) renderToolbar(); else renderSync(); break;
+      case 'setMessage': if (m.force || !el.msg.value.trim()) { if (REVIEW && m.force && m.message === '') ui.amend = false; el.msg.value = m.message; ui.message = m.message; save(); updateCommitButtons(); fitMsg(); } break;
+      case 'syncing': syncProgress = m.progress; if (!REVIEW && S && S.filter) renderToolbar(); else renderSync(); break;
       case 'generating': el.gen.disabled = m.on; el.gen.classList.toggle('busy', m.on); if (m.on) el.gen.title = 'Generating…'; else updateCommitButtons(); break;
       case 'showCommitTab': setTab('commit'); break;
       case 'showLogTab': closeBranchFiles(); setTab('log'); break;
@@ -265,6 +281,7 @@
     if (!S) return;
     if (fileComparison && (S.noRepo || S.repos[S.repo].root !== fileComparison.root)) closeBranchFiles();
     if (S.noRepo) {
+      review?.reset();
       el.logTab.classList.add('hidden'); el.commitTab.classList.add('hidden');
       let e = document.getElementById('norepo');
       if (!e) {
@@ -276,6 +293,11 @@
     }
     const nr = document.getElementById('norepo'); if (nr) nr.remove();
     setTab(ui.tab);
+    if (REVIEW) {
+      el.reviewBranch.textContent = 'Commit to ' + S.current.name;
+      renderRepos(); review.render(S); updateCommitButtons(); renderConflicts();
+      return;
+    }
     renderComparison(); renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows(); renderChanges();
     // keep selection valid
     const have = new Set(S.commits.map(c => c.hash));
@@ -888,13 +910,18 @@
     ]);
   }
   function updateCommitButtons() {
-    if (!S) return;
+    if (!S || S.noRepo) return;
     const n = S.status.filter(e => e.staged).length;
     const any = S.status.some(e => e.changed && !e.conflicted);
     // like VS Code: with nothing staged, Commit offers to stage everything first
-    const ok = ((n > 0 || any) && ui.message.trim().length > 0) || (ui.amend);
-    el.btnCommit.disabled = !ok; el.btnMore.disabled = !ok && !ui.amend && !S.status.length;
-    el.btnCommit._ok = ok;
+    const ok = (n > 0 || (!REVIEW && any)) && !!ui.message.trim() || ui.amend;
+    if (REVIEW) {
+      el.reviewAmend.checked = ui.amend;
+      el.reviewPush.disabled = !ok || S.status.some(e => e.conflicted);
+      el.reviewAmend.disabled = !S.current.hash;
+    }
+    el.btnCommit.disabled = !ok || (REVIEW && S.status.some(e => e.conflicted)); el.btnMore.disabled = !ok && !ui.amend && !S.status.length;
+    el.btnCommit._ok = !el.btnCommit.disabled;
     if (!el.gen.classList.contains('busy')) {
       el.gen.disabled = n === 0 && !any;
       el.gen.title = n ? 'Generate commit message from staged changes' : 'Generate commit message from all changes';
@@ -903,7 +930,11 @@
     el.amendChip.classList.toggle('hidden', !ui.amend);
     el.msg.placeholder = ui.amend ? 'Message for the amended commit' : `Message (${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'}Enter to commit on "${S.current.name}")`;
   }
-  function doCommit(push) { post({ type: 'commit', message: el.msg.value, amend: ui.amend, push }); setAmend(false); }
+  function doCommit(push) {
+    if (REVIEW) review.setBusy(true);
+    post({ type: 'commit', message: el.msg.value, amend: ui.amend, push });
+    if (!REVIEW) setAmend(false);
+  }
   function setAmend(on) { ui.amend = on; if (on && !el.msg.value.trim()) post({ type: 'amendMessage' }); updateCommitButtons(); }
   function commitMore(e) {
     const r = el.btnMore.getBoundingClientRect();

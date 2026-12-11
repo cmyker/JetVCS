@@ -266,3 +266,32 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 .narrow .row .rel { display: block; flex: none; width: 34px; text-align: right; padding-right: 8px; opacity: .6; font-size: 11px; }
 .narrow .badge { max-width: 90px; flex-shrink: 1; min-width: 24px; }
 
+
+#app[data-mode=commit] .tabs { min-height: 28px; }
+#app[data-mode=commit] #commitTab { flex-direction: row; }
+.review-sidebar { display: flex; flex-direction: column; min-width: 0; width: clamp(240px, 32%, 520px); border-right: 1px solid var(--vscode-panel-border); }
+.review-sidebar #changes { min-width: 0; }
+.review-sidebar #commitForm { order: 0; border-top: 1px solid var(--vscode-panel-border); }
+.review-sidebar #commitForm .chip { display: none; }
+.review-sidebar .split { gap: 5px; }
+.review-group, .review-name { text-align: left; }
+.review-group { width: 100%; font-weight: 600; }
+.review-row { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.review-row input { flex: none; accent-color: var(--vscode-focusBorder); }
+.review-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-name[aria-pressed=true] { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
+.review-pane { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.review-pane header, .review-hunk { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+.review-pane header strong { overflow-wrap: anywhere; }
+.review-actions { margin-left: auto; }
+.review-diff { flex: 1; overflow: auto; user-select: text; padding: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-diff pre { margin: 0; width: max-content; min-width: 100%; font-family: var(--vscode-editor-font-family, monospace); }
+.review-diff pre span { display: block; }
+.review-diff .ins { background: var(--vscode-diffEditor-insertedTextBackground); }
+.review-diff .del { background: var(--vscode-diffEditor-removedTextBackground); }
+.review-hunk { background: var(--vscode-sideBarSectionHeader-background); }
+.review-hunk code { margin-right: auto; }
+@media (max-width: 580px) {
+  #app[data-mode=commit] #commitTab { flex-direction: column; }
+  .review-sidebar { width: 100%; max-height: 55%; flex: 1; }
+}

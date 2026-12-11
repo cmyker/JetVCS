@@ -2,6 +2,12 @@
 
 JetGit is a Git tool window for VS Code. Open it with **JetGit: Open Log** from the Command Palette.
 
+## Review and commit local changes
+
+Open **JetGit Commit** in the bottom panel or run **JetGit: Open Commit**. Select a file to see its unified diff beside the file list. Check a file to stage it, or use **Include change** on a text hunk. **Included in commit** shows the Git index, including edits staged elsewhere. Uncheck an included file or use **Exclude change** to keep those edits for later.
+
+**Roll Back File…** and **Roll back change…** restore unstaged tracked edits from the index after confirmation. Use **Open in Editor** for the native diff or file viewer, including large and binary files. Enter a message and choose **Commit** or **Commit and Push…**. Select **Amend last commit** to amend. File previews and commits use saved changes.
+
 ## Update a local branch while you work
 
 In **Log → Local**, right-click an inactive branch such as `main` and choose **Update**. JetGit fetches the configured upstream and fast-forwards the selected branch. You can keep editing the current branch with files partially staged or untracked.
@@ -17,7 +23,7 @@ In **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Wi
 - **Log tab**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.
 - **Commit context menu**: Copy Revision, Create Patch, Cherry-Pick, Checkout Revision, Show Repository at Revision, Compare with Local, Self-Review with AI, Reset (soft/mixed/hard/keep), Revert, Undo Commit, Edit Message (F2), Fixup, Squash Into, Drop, Squash Commits, Interactive Rebase, Push All up to Here, New Branch, New Tag, Go to Child/Parent (←/→).
 - **Branch context menu**: Checkout, New Branch from, Merge into current, Rebase onto, Pull, Push, Force Push (with lease), Rename, Delete.
-- **Commit tab**: VS Code-style *Merge Changes / Staged Changes / Changes* sections with hover actions (stage `+`, unstage `−`, discard `↩`, open file), partially staged files shown in both; committing with nothing staged offers to stage all (`cmykerJetGit.smartCommit`); Commit / Commit and Push / Amend, **✨ Generate** commit message (VS Code Language Model API, e.g. Copilot; falls back to a heuristic).
+- **Sidebar Commit tab**: VS Code-style *Merge Changes / Staged Changes / Changes* sections with hover actions (stage `+`, unstage `−`, discard `↩`, open file), partially staged files shown in both; committing with nothing staged offers to stage all (`cmykerJetGit.smartCommit`); Commit / Commit and Push / Amend, **✨ Generate** commit message (VS Code Language Model API, e.g. Copilot; falls back to a heuristic).
 - **Merge…** (toolbar / branch menu / `JetGit: Merge…`): pick a branch and options (`--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--no-verify`, `--allow-unrelated-histories`, `-m`).
 - **Conflicts** (JetBrains-style): when merge / pull / rebase / cherry-pick / revert stops on conflicts, a Conflicts dialog lists files with Yours / Theirs status and **Accept Yours**, **Accept Theirs**, **Merge…**. Merge… opens a three-pane merge window (Your version | Result | Changes from) with »/«/× per change, apply all non-conflicting changes, F7 / Shift+F7 navigation, editable result, Accept Left / Accept Right / Apply. Deleted-vs-modified and binary files get a keep/delete or yours/theirs choice.
 - Conflict banner with Resolve… / Continue / Skip / Abort for rebase, cherry-pick, merge, revert.

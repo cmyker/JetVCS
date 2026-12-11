@@ -36,7 +36,7 @@ async function main() {
         fs.mkdirSync(path.join(userData, 'User'), { recursive: true });
         fs.writeFileSync(path.join(userData, 'User', 'settings.json'), JSON.stringify({
             'workbench.startupEditor': 'none', 'git.autofetch': false, 'extensions.autoUpdate': false,
-            'window.newWindowDimensions': 'maximized', 'telemetry.telemetryLevel': 'off'
+            'window.newWindowDimensions': 'maximized', 'window.dialogStyle': 'custom', 'telemetry.telemetryLevel': 'off'
         }));
         const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable, { reuseMachineInstall: true });
         const vsix = path.resolve(__dirname, '../jetgit.vsix');
@@ -211,6 +211,58 @@ async function main() {
         await files.getByText('Changes on feature since its common ancestor with review/topic', { exact: true }).waitFor();
         await files.getByText('No file differences between these revisions.').waitFor();
         assert.deepEqual(f.editorState(), before);
+        await page.keyboard.press('F1');
+        await input.fill('>JetGit: Open Commit');
+        await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'JetGit: Open Commit' }).first().click();
+        const commit = await waitFor('dedicated Commit view', async () => {
+            for (const frame of page.frames()) if (await frame.locator('.review-name:visible').count()) return frame;
+        });
+        const preview = commit.getByRole('region', { name: 'Change preview' });
+        await commit.locator('[data-key="work:tracked"]').click();
+        await preview.locator('pre').filter({ hasText: '+unstaged' }).waitFor();
+        await preview.getByRole('button', { name: 'Include change', exact: true }).click();
+        await waitFor('included hunk', () => f.local('show', ':tracked') === 'staged\nunstaged');
+        fs.appendFileSync(path.join(f.root, 'tracked'), 'roll this back\n');
+        await commit.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await commit.locator('[data-key="work:tracked"]').click();
+        await preview.locator('pre').filter({ hasText: '+roll this back' }).waitFor();
+        await preview.getByRole('button', { name: 'Roll back change…', exact: true }).click();
+        await page.getByRole('button', { name: 'Roll Back', exact: true }).click();
+        await waitFor('confirmed working-tree hunk rollback', () => fs.readFileSync(path.join(f.root, 'tracked'), 'utf8') === 'staged\nunstaged\n');
+        assert.equal(f.local('show', ':tracked'), 'staged\nunstaged');
+        await commit.getByRole('checkbox', { name: 'Exclude docs/guide/topic-note', exact: true }).click();
+        await commit.getByRole('checkbox', { name: 'Include docs/guide/topic-note', exact: true }).waitFor();
+        await commit.locator('#msg').fill('Review from dedicated Commit view');
+        await commit.locator('#commitForm button.main').click();
+        await waitFor('commit from dedicated panel', () => f.local('log', '-1', '--format=%s') === 'Review from dedicated Commit view');
+        assert.equal(f.local('show', 'HEAD:tracked'), 'staged\nunstaged');
+        assert.equal(f.local('ls-tree', '--name-only', 'HEAD', 'docs/guide/topic-note'), '');
+        fs.appendFileSync(path.join(f.root, 'tracked'), 'another edit\n');
+        await commit.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await commit.locator('[data-key="work:tracked"]').click();
+        await preview.locator('pre').filter({ hasText: '+another edit' }).waitFor();
+        await preview.getByRole('button', { name: 'Roll Back File…' }).click();
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        assert.match(fs.readFileSync(path.join(f.root, 'tracked'), 'utf8'), /another edit/);
+        await preview.getByRole('button', { name: 'Roll Back File…' }).click();
+        await page.getByRole('button', { name: 'Roll Back', exact: true }).click();
+        await waitFor('file rollback', () => fs.readFileSync(path.join(f.root, 'tracked'), 'utf8') === 'staged\nunstaged\n');
+        const bare = path.join(f.dir, 'review-remote.git');
+        f.local('init', '--bare', bare);
+        f.local('remote', 'set-url', 'team', bare);
+        await commit.getByRole('checkbox', { name: 'Include docs/guide/topic-note', exact: true }).click();
+        await commit.getByRole('checkbox', { name: 'Exclude docs/guide/topic-note', exact: true }).waitFor();
+        await commit.locator('#msg').fill('Publish reviewed note');
+        await commit.getByRole('button', { name: 'Commit and Push…' }).click();
+        await waitFor('push to disposable remote', () => f.local('ls-remote', 'team', 'refs/heads/feature').startsWith(f.local('rev-parse', 'HEAD')));
+        const parent = f.local('rev-parse', 'HEAD^');
+        await commit.getByRole('checkbox', { name: 'Amend last commit' }).check();
+        await waitFor('previous commit message', () => commit.locator('#msg').inputValue().then(v => v === 'Publish reviewed note'));
+        await commit.locator('#msg').fill('Amended reviewed note');
+        await commit.locator('#commitForm button.main').click();
+        await waitFor('amended commit', () => f.local('log', '-1', '--format=%s') === 'Amended reviewed note');
+        assert.equal(f.local('rev-parse', 'HEAD^'), parent);
+        console.log('Verified dedicated Commit view, inline diff, partial inclusion, confirmed rollback, file exclusion and commit.');
         console.log('Verified inline file comparison, filtering, repeated previews and identical trees.');
         console.log('Verified two-branch selection, both commit ranges, and committed file diff.');
         console.log('Verified branch update, toolbar progress, success and failure cleanup, and preserved workspace.');

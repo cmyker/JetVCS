@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Add a dedicated JetGit Commit panel for reviewing local diffs, including or excluding files and text hunks, rolling back unstaged edits, and committing staged changes.
+
 ## 0.4.4
 
 - Review file changes from the branches’ common ancestor, with the same revisions used in the file list and editor. Swap direction or choose Branch tips for a direct comparison.
