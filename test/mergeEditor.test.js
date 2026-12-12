@@ -3,8 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createRequire } = require('node:module');
-const { runInThisContext } = require('node:vm');
+const { MergeTool } = require('../lib/mergetool');
 const test = require('node:test');
 const { fixture } = require('./fixture');
 const { merge3 } = require('../lib/diff3');
@@ -63,7 +62,8 @@ test('auto-accept independent and identical edits once, and retain manual edits 
 
 test('independent insertions share context once and a chosen deletion remains empty', () => {
     const s = mergeSession(merge3([], ['header', 'a', 'middle', 'b', 'footer'], ['header', 'A', 'middle', 'B', 'footer']));
-    assert.equal(s.changes.length, 2);
+    assert.equal(s.changes.filter(c => !s.resolved(c)).length, 2);
+    assert.deepEqual(result(s), ['header', 'middle', 'footer']);
     s.applyPending(true, 'l');
     s.applyPending(true, 'r');
     assert.deepEqual(result(s), ['header', 'a', 'A', 'middle', 'b', 'B', 'footer']);
@@ -88,14 +88,15 @@ test('aligned shared replacements are independent of neighboring conflicts and p
 });
 
 // Inject a tiny VS Code host for the panel lifecycle. All Git operations are real.
-async function openMerge(t) {
+async function mergeFixture(t, versions = ['base\r\n', 'left\r\n', 'right\r\n'], name = 'picked[ab].txt') {
     const f = fixture();
     t.after(f.cleanup);
-    const name = 'picked[ab].txt';
     const full = path.join(f.root, name);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
     const records = [];
-    for (const [i, text] of ['base', 'left', 'right'].entries()) {
-        const blob = await f.git.run(['hash-object', '-w', '--stdin'], { input: text + '\r\n' });
+    for (const [i, text] of versions.entries()) {
+        if (text === null) continue;
+        const blob = await f.git.run(['hash-object', '-w', '--stdin'], { input: text });
         records.push('100644 ' + blob.trim() + ' ' + (i + 1) + '\t' + name + '\n');
     }
     await f.git.run(['update-index', '--index-info'], { input: records.join('') });
@@ -107,25 +108,27 @@ async function openMerge(t) {
         ViewColumn: { Active: 1 },
         workspace: { textDocuments: host.documents },
         window: {
-            showWarningMessage() { host.prompts++; return host.reply; },
+            showWarningMessage() { host.prompts++; host.onPrompt?.(); return host.reply; },
             showTextDocument(file) { host.opened = file; },
             createWebviewPanel: () => ({
                 webview: { asWebviewUri: f => f, onDidReceiveMessage() {}, postMessage: m => host.messages.push(m) },
                 onDidDispose(fn) { this.cleanup = fn; },
+                reveal() { host.revealed = true; },
                 dispose() { host.closed = true; this.cleanup(); },
             }),
         },
     };
-    const source = require.resolve('../lib/mergetool');
-    const exports = {};
-    const load = createRequire(source);
-    runInThisContext('(function (exports, require) {' + fs.readFileSync(source, 'utf8') + '\n})')
-        (exports, id => id === 'vscode' ? vscode : load(id));
-    const { MergeTool } = exports;
     const [file] = await f.git.conflicts();
-    await MergeTool.show({ extensionUri: f.dir }, f.git, file, () => { host.done = true; });
-    const tool = MergeTool.open.get(full);
-    return { f, host, full, name, send: m => tool.onMessage(m) };
+    const open = () => MergeTool.show({ extensionUri: f.dir }, f.git, file, () => { host.done = true; }, vscode);
+    t.after(() => MergeTool.open.get(full)?.panel.dispose());
+    const send = m => MergeTool.open.get(full).onMessage(m);
+    return { f, host, full, name, open, send };
+}
+
+async function openMerge(t, versions) {
+    const editor = await mergeFixture(t, versions);
+    await editor.open();
+    return editor;
 }
 
 test('Cancel requires confirmation for a dirty result and leaves the conflict intact', async t => {
@@ -173,3 +176,172 @@ test('Apply refuses dirty editors, external edits and conflicts resolved elsewhe
     assert.equal(host.prompts, 0);
     assert.equal(host.closed, true);
 });
+
+test('Apply retains the chosen whole side exactly, including missing final newline and mixed endings', async t => {
+    const text = 'right\nsecond\r\nlast';
+    const { f, full, name, send } = await openMerge(t, ['base\r\n', 'left\r\n', text]);
+    await send({ type: 'apply', lines: ['right', 'second', 'last'], unresolved: 0 });
+    assert.equal(fs.readFileSync(full, 'utf8'), text);
+    assert.equal(await f.git.run(['show', ':' + name]), text);
+});
+
+test('reject invalid results and files that became links before any merge writes', async t => {
+    const { host, full, send } = await openMerge(t);
+    const apply = { type: 'apply', lines: ['merged'], unresolved: 0 };
+    for (const lines of [null, ['line', null], ['binary\0text'], ['part\nnext']]) {
+        await assert.rejects(send({ ...apply, lines }), /Invalid merge result/);
+    }
+    const sibling = full + '.link';
+    fs.linkSync(full, sibling);
+    await assert.rejects(send(apply), /link/i);
+    assert.equal(fs.readFileSync(sibling, 'utf8'), 'unresolved');
+    assert.equal(host.done || host.closed, false);
+});
+
+test('a failed index write preserves the original and allows a safe retry', async t => {
+    const { f, full, host, send } = await openMerge(t);
+    const apply = { type: 'apply', lines: ['accepted'], unresolved: 0 };
+    const lock = path.join(f.root, '.git', 'index.lock');
+    fs.writeFileSync(lock, '', { flag: 'wx' });
+    await assert.rejects(send(apply), /index\.lock/);
+    assert.equal(fs.readFileSync(full, 'utf8'), 'unresolved');
+    assert.equal(host.closed, false);
+    assert.deepEqual(host.messages.at(-1), { type: 'resume' });
+    fs.unlinkSync(lock);
+    await send(apply);
+    assert.equal(fs.readFileSync(full, 'utf8'), 'accepted\r\n');
+    assert.equal(host.done, true);
+});
+
+test('binary conflict prompts recheck unsaved buffers and worktree contents after confirmation', async t => {
+    const { f, full, host, open } = await mergeFixture(t, ['base', 'left\0binary', 'right\0binary']);
+    await open();
+    assert.equal(host.prompts, 1);
+    assert.equal(host.done, false);
+    host.reply = 'Accept Theirs';
+    host.onPrompt = () => host.documents.push({ isDirty: true, uri: { scheme: 'file', fsPath: full } });
+    await assert.rejects(open(), /unsaved/);
+    host.documents.pop();
+    host.onPrompt = () => fs.writeFileSync(full, 'new changes');
+    await assert.rejects(open(), /changed/);
+    assert.equal(fs.readFileSync(full, 'utf8'), 'new changes');
+    assert.equal(host.done, false);
+    assert.equal((await f.git.conflicts()).length, 1);
+    host.onPrompt = undefined;
+    await open();
+    assert.equal(fs.readFileSync(full, 'utf8'), 'right\0binary');
+    assert.equal(host.done, true);
+    assert.equal((await f.git.conflicts()).length, 0);
+});
+
+test('modify/delete cannot delete a file already resolved by another process during the prompt', async t => {
+    const { f, full, host, name, open } = await mergeFixture(t, ['base', null, 'changed']);
+    host.reply = 'Delete File';
+    host.onPrompt = () => f.local('--literal-pathspecs', 'add', '--', name);
+    await assert.rejects(open(), /changed/);
+    assert.equal(host.done, false);
+    assert.equal(fs.readFileSync(full, 'utf8'), 'unresolved');
+    assert.equal(f.local('show', ':' + name), 'unresolved');
+});
+
+test('modify/delete can retain the modified path when the other side deleted it', async t => {
+    const { f, full, host, name, open } = await mergeFixture(t, ['base', 'changed', null]);
+    host.reply = 'Keep Modified File';
+    await open();
+    assert.equal(host.done, true);
+    assert.equal(fs.readFileSync(full, 'utf8'), 'changed');
+    assert.equal(f.local('show', ':' + name), 'changed');
+    assert.equal((await f.git.conflicts()).length, 0);
+});
+
+test('reopening reuses a panel, replacing manual edits needs consent and duplicate Apply cannot race', async t => {
+    const { host, open, send, full } = await openMerge(t);
+    await open();
+    assert.equal(host.revealed, true);
+    await send({ type: 'ready' });
+    assert.equal(host.messages.at(-1).type, 'init');
+    await send({ type: 'replaceEdit' });
+    assert.deepEqual(host.messages.at(-1), { type: 'resume', replace: false });
+    host.reply = 'Replace';
+    await send({ type: 'replaceEdit' });
+    assert.deepEqual(host.messages.at(-1), { type: 'resume', replace: true });
+    const first = send({ type: 'apply', lines: ['first'], unresolved: 0 });
+    await send({ type: 'apply', lines: ['second'], unresolved: 0 });
+    await first;
+    assert.equal(fs.readFileSync(full, 'utf8'), 'first\r\n');
+});
+
+test('Apply refuses a dirty document opened via a workspace alias and succeeds after saving', async t => {
+    const { f, host, full, name, send } = await openMerge(t);
+    const alias = path.join(f.dir, 'workspace-alias');
+    fs.symlinkSync(f.root, alias, 'junction');
+    const doc = { isDirty: true, uri: { scheme: 'file', fsPath: path.join(alias, name) } };
+    host.documents.push(doc);
+    const apply = { type: 'apply', lines: ['merged'], unresolved: 0 };
+    await assert.rejects(send(apply), { code: 'DIRTY_EDITOR' });
+    assert.equal(fs.readFileSync(full, 'utf8'), 'unresolved');
+    assert.equal((await f.git.conflicts()).length, 1);
+    assert.deepEqual(host.messages.at(-1), { type: 'resume' });
+    doc.isDirty = false;
+    await send(apply);
+    assert.equal(host.done, true);
+    assert.equal((await f.git.conflicts()).length, 0);
+});
+
+function redirectParent(f, full) {
+    const outside = path.join(f.dir, 'displaced');
+    fs.renameSync(path.dirname(full), outside);
+    fs.symlinkSync(outside, path.dirname(full), 'junction');
+    return path.join(outside, path.basename(full));
+}
+
+test('a symlink replacing a parent of a conflict blocks opening and applying a merge', async t => {
+    const { f, full, host, open, send } = await mergeFixture(t, undefined, 'nested/conflict');
+    await open();
+    const run = f.git.run.bind(f.git);
+    let outside;
+    t.mock.method(f.git, 'run', async (args, opts) => {
+        const result = await run(args, opts);
+        if (!outside && args.includes('ls-files')) outside = redirectParent(f, full);
+        return result;
+    });
+    await assert.rejects(send({ type: 'apply', lines: ['merged'], unresolved: 0 }), /parent/);
+    await send({ type: 'cancel', dirty: false });
+    await assert.rejects(open(), /parent|symbolic link/);
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'unresolved');
+    assert.equal((await f.git.conflicts()).length, 1);
+    assert.equal(host.done, false);
+});
+
+test('failed staging cannot restore the original into a redirected parent directory', async t => {
+    const { f, full, host, open, send } = await mergeFixture(t, undefined, 'nested/conflict');
+    await open();
+    let outside;
+    const run = f.git.run.bind(f.git);
+    t.mock.method(f.git, 'run', async (args, opts) => {
+        if (args.includes('add')) {
+            outside = redirectParent(f, full);
+            throw new Error('Staging failed');
+        }
+        return run(args, opts);
+    });
+    await assert.rejects(send({ type: 'apply', lines: ['merged'], unresolved: 0 }), /parent|Staging failed/);
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'merged\r\n');
+    assert.equal((await f.git.conflicts()).length, 1);
+    assert.equal(host.done, false);
+});
+
+for (const incoming of ['changed', 'changed\r\n']) {
+    test('line-ending-only conflicts require an explicit choice and retain ' + JSON.stringify(incoming), async t => {
+        const { f, host, full, name, open } = await mergeFixture(t, ['old\n', 'changed\n', incoming]);
+        await open();
+        assert.equal(host.prompts, 1);
+        assert.equal(fs.readFileSync(full, 'utf8'), 'unresolved');
+        assert.equal((await f.git.conflicts()).length, 1);
+        host.reply = 'Accept Theirs';
+        await open();
+        assert.equal(fs.readFileSync(full, 'utf8'), incoming);
+        assert.equal(await f.git.run(['show', ':' + name]), incoming);
+        assert.equal(host.done, true);
+    });
+}

@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": "^(write_file|replace|run_shell_command)$",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "jetvcs-lint-post",
+            "command": "node \"$GEMINI_PROJECT_DIR/scripts/agent-lint.cjs\" post gemini",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "jetvcs-lint-stop",
+            "command": "node \"$GEMINI_PROJECT_DIR/scripts/agent-lint.cjs\" stop gemini",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

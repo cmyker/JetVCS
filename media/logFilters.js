@@ -1,5 +1,6 @@
 'use strict';
 
+/* exported createLogFilters */
 function createLogFilters({ h, post }) {
   let timer, filter = {}, expanded = false;
   const set = values => post({ type: 'setFilter', filter: values });

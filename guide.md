@@ -56,18 +56,27 @@ To compare with your current branch, right-click another branch and choose **Com
 
 To compare any two branches in **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Windows/Linux and click the second. Right-click either selected branch and choose **Compare Branches**. The comparison shows how many commits each branch has that the other lacks. It opens on the second branch unless only the first has unique commits. Use **Swap Branches** to inspect the opposite direction. The arrows beside a branch name measure its relationship to its configured upstream. **Show Files Diff** opens a folder tree of changed files in the JetVCS panel. **Branch changes** shows what the reviewed branch changed since its common ancestor with the other branch. From the branch menu, JetVCS reviews the checked-out branch if selected, otherwise the second selection. From the commit comparison it reviews the branch in the heading. Use **Swap Branches** to review the other side, or choose **Branch tips** for a direct snapshot comparison. Expand or collapse folders, or choose **List** for full paths. JetVCS remembers your layout choice. Click a file to preview its committed diff in the editor. The list stays open so you can filter paths and review the next file. Choose **← Log** or press **Esc** in the list to return. Local branches and remote-tracking branches can be compared without checking them out.
 
-## Included tools
+## When JetVCS asks you to review again
 
-- **JetVCS Log**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.
-- **Commit context menu**: Copy Revision, Create Patch, Cherry-Pick, Checkout Revision, Show Repository at Revision, Compare with Local, Self-Review with AI, Reset (soft/mixed/hard/keep), Revert, Undo Commit, Edit Message (F2), Fixup, Squash Into, Drop, Squash Commits, Interactive Rebase, Push All up to Here, New Branch, New Tag, Go to Child/Parent (←/→).
-- **Branch context menu**: Checkout, New Branch from, Merge into current, Rebase onto, Pull, Push, Force Push (with lease), Rename, Delete.
-- **Sidebar Commit tab**: VS Code-style *Merge Changes / Staged Changes / Changes* sections with hover actions (stage `+`, unstage `−`, discard `↩`, open file), partially staged files shown in both; committing with nothing staged offers to stage all (`cmykerJetVCS.smartCommit`); Commit / Commit and Push / Amend, **✨ Generate** commit message (VS Code Language Model API, e.g. Copilot; falls back to a heuristic).
-- **Merge…** (toolbar / branch menu / `JetVCS: Merge…`): pick a branch and options (`--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--no-verify`, `--allow-unrelated-histories`, `-m`).
-- **Conflicts**: when merge / pull / rebase / cherry-pick / revert stops on conflicts, a Conflicts dialog lists files with Yours / Theirs status and **Accept Yours**, **Accept Theirs**, **Merge…**. Merge… opens a three-pane merge window (Your version | Result | Changes from) with »/«/× per change, apply all non-conflicting changes, F7 / Shift+F7 navigation, editable result, Accept Left / Accept Right / Apply. Deleted-vs-modified and binary files get a keep/delete or yours/theirs choice.
-- Conflict banner with Resolve… / Continue / Skip / Abort for rebase, cherry-pick, merge, revert.
-- Commit details: changed files as **List** or **Tree** (grouped by directory).
+An external edit, a checkout or another Git client can change a file while a confirmation is open. Save any unsaved editor buffers, choose **Refresh** and inspect the new diff before retrying. If a directory replaced a file, inspect its contents before deciding what to keep. JetVCS refuses to restore the file over that directory.
 
-Setting: `cmykerJetVCS.pullStrategy` (`merge` | `rebase` | `ff-only`).
+A rollback in the Commit preview restores a tracked file or hunk from the Git index. Unchecking a staged file keeps the working copy. Discarding an **untracked** file in the sidebar deletes it from disk after confirmation. Git may have no copy to restore.
+
+For a conflict where the two sides differ only in line endings or the final newline, the editor asks which side to keep. Cancel leaves the conflict unresolved.
+
+## Other tools and settings
+
+- **Commit actions** include copying a revision, creating a patch, inspecting the repository at a revision, comparing with local files, cherry-picking and reverting. Use **F2** to edit a message or the context menu for fixup, squash, drop, reset, undo and interactive rebase. These actions can rewrite history. Review the selected commits and the current branch before confirming.
+- **Branch actions** include checkout, create, merge, rebase, rename, delete, pull, push and force push with a lease. In multi-folder workspaces, select the repository in JetVCS before running a command.
+- **Sidebar** groups merge conflicts, staged changes and remaining changes. A partially staged file appears in both change groups. With nothing staged, the sidebar can offer to stage all changes. The dedicated Commit panel requires an explicit selection.
+- **Merge…** offers fast-forward, merge commit, squash, no-commit and unrelated-history options. For interrupted Git operations, use the conflict banner to resolve files, then continue, skip or abort as appropriate.
+- **Generate** uses a VS Code language model when available and falls back to a basic template. Commit suggestions and **Self-Review with AI** can send code and Git context to a model provider. Check your project's data policy before using them.
+- **Share Project on GitHub** requests sign-in. Verify the owner, visibility and branch before creating a repository. If a later step fails, check whether the remote already exists before retrying.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `cmykerJetVCS.pullStrategy` | `merge` | Choose `merge`, `rebase` or `ff-only` for the active branch. |
+| `cmykerJetVCS.smartCommit` | `false` | When enabled, sidebar commits automatically stage all changes if the index is empty. |
 
 ## Project
 

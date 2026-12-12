@@ -5,6 +5,20 @@ node_modules/**
 !node_modules/@vscode/codicons/LICENSE
 !node_modules/@vscode/codicons/LICENSE-CODE
 .vscode-test/**
+scripts/**
+.github/**
+.claude/**
+.codex/**
+.gemini/**
+GEMINI.md
+.githooks/**
+coverage/**
+eslint.config.mjs
+AGENTS.md
+CLAUDE.md
+CONTRIBUTING.md
+SECURITY.md
+docs/**
 .vscode/**
 test/**
 design/**
@@ -13,3 +27,5 @@ readme.md
 .vscodeignore
 package-lock.json
 *.vsix
+.eslintcache
+.gitattributes

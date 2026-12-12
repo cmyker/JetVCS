@@ -126,7 +126,7 @@ else (function () {
       h('div', { class: 'c' }, h('b', null, 'Your version'), h('span', { class: 'dim' }, ' ' + labels.ours)), h('div'),
       h('div', { class: 'c' }, h('b', null, 'Result'), h('span', { class: 'dim' }, ' ' + file)), h('div'),
       h('div', { class: 'c' }, h('b', null, 'Changes from'), h('span', { class: 'dim' }, ' ' + labels.theirs)));
-    let ln = { l: 1, r: 1 };
+    const ln = { l: 1, r: 1 };
     const body = h('div', { class: 'm-body', tabindex: '0' }, chunks.map((c, i) => band(c, i, ln)));
     const foot = h('div', { class: 'm-foot' },
       bulk('Accept Left', 'Accept pending left changes in conflicts without manual edits', true, 'l'),

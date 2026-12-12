@@ -1,0 +1,1 @@
+Read [AGENTS.md](../AGENTS.md) before editing. Add regression tests for behavior changes. Run `npm run lint` after edits, then `npm run check` before finishing. Run `npm run test:vscode` for user-facing changes. Work only in disposable Git fixtures when exercising Git operations. Report failed and skipped checks. Never bypass a hook or lower a coverage requirement to pass.

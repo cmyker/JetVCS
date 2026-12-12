@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "node scripts/agent-lint.cjs post copilot",
+        "powershell": "node scripts/agent-lint.cjs post copilot",
+        "cwd": ".",
+        "timeoutSec": 30
+      }
+    ],
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "node scripts/agent-lint.cjs stop copilot",
+        "powershell": "node scripts/agent-lint.cjs stop copilot",
+        "cwd": ".",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

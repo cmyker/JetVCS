@@ -9,10 +9,12 @@ const { Git } = require('../lib/git');
 function fixture() {
     // All Git operations, including spawned extension hosts, see only fixture configuration.
     for (const key of Object.keys(process.env)) {
-        if (/^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/.test(key)) delete process.env[key];
+        if (/^GIT_/i.test(key)) delete process.env[key];
     }
     process.env.GIT_CONFIG_NOSYSTEM = '1';
     process.env.GIT_CONFIG_GLOBAL = os.devNull;
+    process.env.GIT_TERMINAL_PROMPT = '0';
+    process.env.LC_ALL = 'C';
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jetvcs-test-'));
     const root = path.join(dir, 'workspace');
     const remote = path.join(dir, 'upstream');

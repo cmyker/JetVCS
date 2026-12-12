@@ -1,3 +1,4 @@
+/* exported createCommitReview */
 'use strict';
 
 function createCommitReview({ h, post, menu, changes, ui, save, buildTree }) {
@@ -133,8 +134,6 @@ function createCommitReview({ h, post, menu, changes, ui, save, buildTree }) {
       }
     }
     actions.append(button('diff', 'Open in Diff Editor', () => openDiff(selected, root)));
-    if (!staged && !entry.untracked)
-      actions.append(button('discard', 'Roll Back File…', () => action('rollback')));
     post({ type: 'reviewPreview', id, root, file: entry.path, staged });
   }
 
@@ -316,7 +315,10 @@ function createCommitReview({ h, post, menu, changes, ui, save, buildTree }) {
 
   function receive(message) {
     if (!selected || message.id !== request) return;
-    const { notice, hunks = [], header, partial, token } = message.preview;
+    const { notice, hunks = [], header, partial, token, rollbackToken } = message.preview;
+    // The title bar is rebuilt on every refresh, even if the diff text is identical.
+    if (rollbackToken)
+      actions.append(button('discard', 'Roll Back File…', () => action('rollback', undefined, rollbackToken)));
     const next = notice || token;
     if (signature === next) return;
     signature = next;

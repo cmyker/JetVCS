@@ -187,7 +187,7 @@ async function main() {
             await update.click();
             await waitFor('update to reach the remote', () => pendingResponse);
             await pull.filter({ hasText: 'Updating main…' }).waitFor();
-            const animation = await pull.locator('.spin').evaluate(node => getComputedStyle(node).animationName);
+            const animation = await pull.locator('.spin').evaluate(node => node.ownerDocument.defaultView.getComputedStyle(node).animationName);
             assert.equal(animation, 'jg-spin');
             assert.equal(await pull.isDisabled(), true);
             assert.equal(await push.isDisabled(), true);
@@ -529,7 +529,10 @@ async function main() {
         await waitFor('stash refresh', async () => await box('Changes').count() === 0);
         await stash('View Stash…');
         await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Test JetVCS stash' }).first().click();
-        await page.locator('.tabs-container .tab').filter({ hasText: 'Test JetVCS stash' }).first().waitFor();
+        // The tab label appears before the native multi-diff opens and takes focus.
+        // Wait for the actual stash contents or that focus change can dismiss the next menu.
+        await page.locator('.tabs-container .tab.active').filter({ hasText: 'Test JetVCS stash' }).first().waitFor();
+        await page.locator('.monaco-diff-editor .view-line:visible').filter({ hasText: /^original$/ }).first().waitFor();
         assert.equal(f.local('diff', '--name-only', 'HEAD'), '');
         await stash('Apply Stash…');
         await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Test JetVCS stash' }).first().click();

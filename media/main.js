@@ -1,3 +1,4 @@
+/* global createCommitReview, createLogFilters */
 (function () {
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
@@ -65,7 +66,7 @@
   }
 
   const save = () => vscode.setState({ tab: ui.tab, message: ui.message, wBranches: ui.wBranches, wDetails: ui.wDetails, hideBranches: ui.hideBranches, dRatio: ui.dRatio, collapsed: ui.collapsed, fileView: ui.fileView, chgView: ui.chgView, reviewView: ui.reviewView, reviewRatio: ui.reviewRatio, compareView: ui.compareView });
-  const post = (m) => vscode.postMessage(REVIEW ? { root: S?.repos?.[S.repo]?.root, ...m } : m);
+  const post = (m) => vscode.postMessage({ root: S?.repos?.[S.repo]?.root, ...m });
 
   function h(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -91,7 +92,12 @@
   const app = document.getElementById('app');
   const el = {};
   const glyph = name => h('span', { class: 'codicon codicon-' + name, 'aria-hidden': 'true' });
-  el.repoSel = h('select', { class: 'hidden', onchange: (e) => post({ type: 'selectRepo', index: +e.target.value }) });
+  el.repoSel = h('select', { class: 'hidden', onchange: (e) => {
+    const targetRoot = S.repos[+e.target.value].root;
+    // Keep the label in sync with the displayed files until the host switches.
+    e.target.value = String(S.repo);
+    post({ type: 'selectRepo', targetRoot });
+  } });
   el.pullBtn = h('button', { class: 'icon-btn sync', title: 'Pull', onclick: () => post({ type: 'toolbar', action: 'pull' }) }, glyph('repo-pull'), ' Pull');
   el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: S && S.sync && S.sync.canShare ? 'share' : 'push' }) }, glyph('repo-push'), ' Push');
   const logFilters = createLogFilters({ h, post });
@@ -314,6 +320,8 @@
           ui.amend = false;
         }
         if (S?.repos?.[S.repo]?.root !== next.repos?.[next.repo]?.root) {
+          closeMenu();
+          closeConflicts();
           selected = []; anchor = null; details = null; selFile = null; detailRequest++;
         }
         lastSig = sig;
@@ -867,7 +875,7 @@
     else if (mod && e.code === 'KeyA') { e.preventDefault(); select(S.commits.map(c => c.hash)); }
   }
 
-  function act(action, extra) { if (!selected.length) return; post({ type: 'commitAction', action, hashes: selected, extra }); }
+  function act(action) { if (!selected.length) return; post({ type: 'commitAction', action, hashes: selected }); }
 
   function commitMenu(e) {
     const rows = selected.map(commit).filter(Boolean);
@@ -1005,7 +1013,6 @@
     const merge = st.filter(e => e.conflicted);
     const staged = st.filter(e => e.staged);
     const changes = st.filter(e => !e.conflicted && e.changed);
-    const P = (list) => list.map(x => x.path);
     const act = (icon, title, fn) => h('button', { class: 'act', title, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon);
     const tree = ui.chgView === 'tree';
     const section = (key, title, list, actions, row, dirActs) => {
@@ -1025,10 +1032,10 @@
       const cls = kind === 'merge' ? 'st-conf' : e.untracked && kind === 'changes' ? 'st-untracked' : 'st-' + letter;
       const i = e.path.lastIndexOf('/');
       const acts = kind === 'merge'
-        ? [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('⇄', 'Resolve in Merge Tool', () => post({ type: 'resolve', action: 'merge', paths: [e.path] })), act('+', 'Stage (mark as resolved)', () => post({ type: 'stage', paths: [e.path] }))]
+        ? [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('⇄', 'Resolve in Merge Tool', () => post({ type: 'resolve', action: 'merge', paths: [e.path] })), act('+', 'Stage (mark as resolved)', () => post({ type: 'markResolved', entry: e }))]
         : kind === 'staged'
-          ? [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('−', 'Unstage Changes', () => post({ type: 'unstage', paths: [e.path] }))]
-          : [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('↩', 'Discard Changes', () => post({ type: 'discard', worktree: true, entries: [{ path: e.path, untracked: e.untracked }] })), act('+', 'Stage Changes', () => post({ type: 'stage', paths: [e.path] }))];
+          ? [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('−', 'Unstage Changes', () => post({ type: 'unstage', entries: [e] }))]
+          : [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('↩', 'Discard Changes', () => post({ type: 'discard', entries: [e] })), act('+', 'Stage Changes', () => post({ type: 'stage', entries: [e] }))];
       const key = kind + ':' + e.path;
       const pick = (ev) => { selChg = key; el.changes.querySelectorAll('.file.sel').forEach(x => x.classList.remove('sel')); ev.currentTarget.classList.add('sel'); };
       return h('div', { class: 'file chg' + (e.work === 'D' && kind === 'changes' || e.index === 'D' && kind === 'staged' ? ' deleted' : '') + (selChg === key ? ' sel' : ''), title: e.path + (e.oldPath ? ` ← ${e.oldPath}` : ''),
@@ -1040,13 +1047,13 @@
     };
     const kids = [
       ...section('merge', 'Merge Changes', merge, [act('⇄', 'Resolve Conflicts…', showConflicts)], (e, d) => row(e, 'merge', d)),
-      ...section('staged', 'Staged Changes', staged, [act('−', 'Unstage All Changes', () => post({ type: 'unstage', paths: P(staged) }))], (e, d) => row(e, 'staged', d),
-        (fs) => [act('−', 'Unstage Folder', () => post({ type: 'unstage', paths: P(fs) }))]),
+      ...section('staged', 'Staged Changes', staged, [act('−', 'Unstage All Changes', () => post({ type: 'unstage', entries: staged }))], (e, d) => row(e, 'staged', d),
+        (fs) => [act('−', 'Unstage Folder', () => post({ type: 'unstage', entries: fs }))]),
       ...section('changes', 'Changes', changes, [
-        act('↩', 'Discard All Changes', () => post({ type: 'discard', worktree: true, entries: changes.map(x => ({ path: x.path, untracked: x.untracked })) })),
-        act('+', 'Stage All Changes', () => post({ type: 'stage', paths: P(changes) }))], (e, d) => row(e, 'changes', d),
-        (fs) => [act('↩', 'Discard Folder Changes', () => post({ type: 'discard', worktree: true, entries: fs.map(x => ({ path: x.path, untracked: x.untracked })) })),
-          act('+', 'Stage Folder', () => post({ type: 'stage', paths: P(fs) }))])
+        act('↩', 'Discard All Changes', () => post({ type: 'discard', entries: changes })),
+        act('+', 'Stage All Changes', () => post({ type: 'stage', entries: changes }))], (e, d) => row(e, 'changes', d),
+        (fs) => [act('↩', 'Discard Folder Changes', () => post({ type: 'discard', entries: fs })),
+          act('+', 'Stage Folder', () => post({ type: 'stage', entries: fs }))])
     ];
     // List / Tree switch lives in the first section header (no extra row)
     if (kids.length) kids[0].querySelector('.acts').before(h('div', { class: 'seg chg-view', onclick: (ev) => ev.stopPropagation() },
@@ -1062,21 +1069,21 @@
       { label: 'Accept Yours', run: () => post({ type: 'resolve', action: 'ours', paths: [en.path] }) },
       { label: 'Accept Theirs', run: () => post({ type: 'resolve', action: 'theirs', paths: [en.path] }) },
       '-',
-      { label: 'Stage (Mark as Resolved)', run: () => post({ type: 'stage', paths: [en.path] }) },
+      { label: 'Stage (Mark as Resolved)', run: () => post({ type: 'markResolved', entry: en }) },
       { label: 'Open File', run: () => post({ type: 'openConflict', path: en.path }) }
     ]);
     if (kind === 'staged') return menu(e, [
       { label: 'Open Changes', run: () => post({ type: 'openChange', entry: en, staged: true }) },
       { label: 'Open File', run: () => post({ type: 'openConflict', path: en.path }) },
       '-',
-      { label: 'Unstage Changes', run: () => post({ type: 'unstage', paths: [en.path] }) }
+      { label: 'Unstage Changes', run: () => post({ type: 'unstage', entries: [en] }) }
     ]);
     menu(e, [
       { label: 'Open Changes', run: () => post({ type: 'openChange', entry: en, staged: false }) },
       { label: 'Open File', run: () => post({ type: 'openConflict', path: en.path }) },
       '-',
-      { label: 'Stage Changes', run: () => post({ type: 'stage', paths: [en.path] }) },
-      { label: 'Discard Changes…', run: () => post({ type: 'discard', worktree: true, entries: [{ path: en.path, untracked: en.untracked }] }) }
+      { label: 'Stage Changes', run: () => post({ type: 'stage', entries: [en] }) },
+      { label: 'Discard Changes…', run: () => post({ type: 'discard', entries: [en] }) }
     ]);
   }
   function updateCommitButtons() {
@@ -1107,7 +1114,7 @@
     if (!REVIEW) setAmend(false);
   }
   function setAmend(on) { ui.amend = on; if (on && !el.msg.value.trim()) post({ type: 'amendMessage' }); updateCommitButtons(); }
-  function commitMore(e) {
+  function commitMore() {
     const r = el.btnMore.getBoundingClientRect();
     const ok = el.btnCommit._ok;
     menu({ clientX: r.right, clientY: r.top }, [
@@ -1214,7 +1221,7 @@
     if (m.kind === 'merge') {
       title = `Merge into ${m.data.current}`; ok = 'Merge';
       const opts = { mode: 'default', noCommit: false, noVerify: false, unrelated: false };
-      const names = S.branches.filter(b => !b.current).map(b => b.name);
+      const names = m.data.names;
       const sel = h('select', { class: 'grow' }, names.map(n => h('option', { value: n, selected: n === m.data.branch }, n)));
       const msg = h('textarea', { class: 'hidden', placeholder: 'Commit message (-m)', style: 'min-height:70px' });
       const chk = (key, label, title) => h('label', { class: 'opt', title }, h('input', { type: 'checkbox', onchange: (e) => { opts[key] = e.target.checked; } }), ' ' + label);

@@ -1,0 +1,1 @@
+Read [AGENTS.md](AGENTS.md) before making changes. Write regression tests, run `npm run lint` after edits and run `npm run check` before finishing. Run `npm run test:vscode` for changes to extension behavior. Report any failing or skipped checks.
