@@ -54,6 +54,8 @@ Client versions, trust and organization policies determine which hooks run. Test
 
 The workflow requests read-only access to repository contents. The VSIX stays on the temporary runner. CI never uploads a package, creates a release, publishes to a marketplace or deploys anything.
 
+On GitHub-hosted Linux runners only, the test launcher uses the Electron sandbox flags from `@vscode/test-electron` for the downloaded editor. It opens a synthetic workspace in a temporary profile. Local and self-hosted runs keep the editor's default sandbox settings.
+
 ## Run and debug the editor
 
 The first automated run downloads stable VS Code unless `VSCODE_EXECUTABLE_PATH` points to an existing **executable**. On macOS, for example, use the app executable inside `Contents/MacOS/Code`. Set `JETVCS_THEME` to `Default Light Modern` to exercise a light theme. On a headless Linux machine with Xvfb, use `xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:vscode`.
