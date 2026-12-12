@@ -1,8 +1,8 @@
 {
-  "name": "jetgit",
-  "displayName": "JetGit",
+  "name": "jetvcs",
+  "displayName": "JetVCS",
   "description": "JetBrains-style Git log, branches, commit and merge tool window for VS Code",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "publisher": "cmyker",
   "license": "MIT",
   "icon": "media/jet-logo.png",
@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/cmyker/JetGit"
+    "url": "https://github.com/cmyker/JetVCS"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -22,7 +22,9 @@
     "Other"
   ],
   "activationEvents": [
+    "onFileSystem:cmyker-jetvcs",
     "onFileSystem:cmyker-jetgit",
+    "onCommand:cmykerJetVCS.openDiffEditor",
     "onStartupFinished"
   ],
   "main": "./lib/extension.js",
@@ -30,193 +32,218 @@
     "viewsContainers": {
       "panel": [
         {
-          "id": "cmykerJetGitCommit",
-          "title": "JetGit Commit",
+          "id": "cmykerJetVCSCommit",
+          "title": "JetVCS Commit",
           "icon": "media/jet-icon.svg"
         },
         {
-          "id": "cmykerJetGit",
-          "title": "JetGit Log",
+          "id": "cmykerJetVCS",
+          "title": "JetVCS Log",
           "icon": "media/jet-icon.svg"
         }
       ],
       "activitybar": [
         {
-          "id": "cmykerJetGitSide",
-          "title": "JetGit",
+          "id": "cmykerJetVCSSide",
+          "title": "JetVCS",
           "icon": "media/jet-icon.svg"
         }
       ]
     },
     "views": {
-      "cmykerJetGitCommit": [
+      "cmykerJetVCSCommit": [
         {
           "type": "webview",
-          "id": "cmykerJetGit.commit",
+          "id": "cmykerJetVCS.commit",
           "name": "Commit"
         }
       ],
-      "cmykerJetGit": [
+      "cmykerJetVCS": [
         {
           "type": "webview",
-          "id": "cmykerJetGit.log",
+          "id": "cmykerJetVCS.log",
           "name": "Log"
         }
       ],
-      "cmykerJetGitSide": [
+      "cmykerJetVCSSide": [
         {
           "type": "webview",
-          "id": "cmykerJetGit.side",
+          "id": "cmykerJetVCS.side",
           "name": "Git"
         }
       ]
     },
     "commands": [
       {
-        "command": "cmykerJetGit.openCommit",
-        "title": "JetGit: Open Commit"
+        "command": "cmykerJetVCS.openCommit",
+        "title": "JetVCS: Open Commit"
       },
       {
-        "command": "cmykerJetGit.focus",
-        "title": "JetGit: Open Log"
+        "command": "cmykerJetVCS.focus",
+        "title": "JetVCS: Open Log"
       },
       {
-        "command": "cmykerJetGit.refresh",
-        "title": "JetGit: Refresh",
+        "command": "cmykerJetVCS.refresh",
+        "title": "JetVCS: Refresh",
         "icon": "$(refresh)"
       },
       {
-        "command": "cmykerJetGit.fetch",
-        "title": "JetGit: Fetch"
+        "command": "cmykerJetVCS.fetch",
+        "title": "JetVCS: Fetch"
       },
       {
-        "command": "cmykerJetGit.pull",
-        "title": "JetGit: Pull"
+        "command": "cmykerJetVCS.pull",
+        "title": "JetVCS: Pull"
       },
       {
-        "command": "cmykerJetGit.push",
-        "title": "JetGit: Push"
+        "command": "cmykerJetVCS.push",
+        "title": "JetVCS: Push"
       },
       {
-        "command": "cmykerJetGit.share",
-        "title": "JetGit: Share Project on GitHub\u2026"
+        "command": "cmykerJetVCS.share",
+        "title": "JetVCS: Share Project on GitHub\u2026"
       },
       {
-        "command": "cmykerJetGit.merge",
-        "title": "JetGit: Merge\u2026"
+        "command": "cmykerJetVCS.merge",
+        "title": "JetVCS: Merge\u2026"
       },
       {
-        "command": "cmykerJetGit.resolveConflicts",
-        "title": "JetGit: Resolve Conflicts\u2026"
+        "command": "cmykerJetVCS.resolveConflicts",
+        "title": "JetVCS: Resolve Conflicts\u2026",
+        "icon": "$(git-merge)"
       },
       {
-        "command": "cmykerJetGit.generateCommitMessage",
-        "title": "JetGit: Generate Commit Message"
+        "command": "cmykerJetVCS.openMergeEditor",
+        "title": "JetVCS: Open Merge Editor",
+        "icon": "$(git-merge)"
       },
       {
-        "command": "cmykerJetGit.historyForSelection",
+        "command": "cmykerJetVCS.generateCommitMessage",
+        "title": "JetVCS: Generate Commit Message"
+      },
+      {
+        "command": "cmykerJetVCS.historyForSelection",
         "title": "Show Git History for Selection",
-        "category": "JetGit"
+        "category": "JetVCS"
       },
       {
-        "command": "cmykerJetGit.localHistoryForSelection",
+        "command": "cmykerJetVCS.localHistoryForSelection",
         "title": "Show Local History for Selection",
-        "category": "JetGit"
+        "category": "JetVCS"
       },
       {
-        "command": "cmykerJetGit.historyForFile",
+        "command": "cmykerJetVCS.historyForFile",
         "title": "Show Git History for File",
-        "category": "JetGit"
+        "category": "JetVCS"
       },
       {
-        "command": "cmykerJetGit.revealInFinder",
+        "command": "cmykerJetVCS.revealInFinder",
         "title": "Reveal in Finder",
-        "category": "JetGit"
+        "category": "JetVCS"
       },
       {
-        "command": "cmykerJetGit.openRevFile",
+        "command": "cmykerJetVCS.openRevFile",
         "title": "Open File",
-        "category": "JetGit",
+        "category": "JetVCS",
         "icon": "$(go-to-file)"
       }
     ],
     "keybindings": [
       {
-        "command": "cmykerJetGit.focus",
+        "command": "cmykerJetVCS.focus",
         "key": "alt+9",
         "mac": "cmd+9"
       }
     ],
     "menus": {
+      "scm/title": [
+        {
+          "command": "cmykerJetVCS.resolveConflicts",
+          "when": "scmProvider == git",
+          "group": "navigation@10"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "cmykerJetVCS.openMergeEditor",
+          "when": "scmProvider == git && scmResourceGroup == merge",
+          "group": "inline@10"
+        },
+        {
+          "command": "cmykerJetVCS.openMergeEditor",
+          "when": "scmProvider == git && scmResourceGroup == merge",
+          "group": "1_open@10"
+        }
+      ],
       "view/title": [
         {
-          "command": "cmykerJetGit.refresh",
-          "when": "view == cmykerJetGit.log",
+          "command": "cmykerJetVCS.refresh",
+          "when": "view == cmykerJetVCS.log",
           "group": "navigation"
         },
         {
-          "command": "cmykerJetGit.refresh",
-          "when": "view == cmykerJetGit.side",
+          "command": "cmykerJetVCS.refresh",
+          "when": "view == cmykerJetVCS.side",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
-          "submenu": "cmykerJetGit.editor",
-          "group": "9_cmyker-jetgit@1",
+          "submenu": "cmykerJetVCS.editor",
+          "group": "9_cmyker-jetvcs@1",
           "when": "resourceScheme == file"
         }
       ],
-      "cmykerJetGit.editor": [
+      "cmykerJetVCS.editor": [
         {
-          "command": "cmykerJetGit.historyForSelection",
+          "command": "cmykerJetVCS.historyForSelection",
           "group": "1_history@1",
           "when": "editorHasSelection"
         },
         {
-          "command": "cmykerJetGit.localHistoryForSelection",
+          "command": "cmykerJetVCS.localHistoryForSelection",
           "group": "1_history@2",
           "when": "editorHasSelection"
         },
         {
-          "command": "cmykerJetGit.historyForFile",
+          "command": "cmykerJetVCS.historyForFile",
           "group": "2_file@1"
         },
         {
-          "command": "cmykerJetGit.revealInFinder",
+          "command": "cmykerJetVCS.revealInFinder",
           "group": "2_file@2"
         }
       ],
       "commandPalette": [
         {
-          "command": "cmykerJetGit.historyForSelection",
+          "command": "cmykerJetVCS.historyForSelection",
           "when": "editorIsOpen"
         },
         {
-          "command": "cmykerJetGit.localHistoryForSelection",
+          "command": "cmykerJetVCS.localHistoryForSelection",
           "when": "editorIsOpen"
         },
         {
-          "command": "cmykerJetGit.historyForFile",
+          "command": "cmykerJetVCS.historyForFile",
           "when": "editorIsOpen"
         },
         {
-          "command": "cmykerJetGit.openRevFile",
-          "when": "resourceScheme == cmyker-jetgit && cmykerJetGit.revFileExists"
+          "command": "cmykerJetVCS.openRevFile",
+          "when": "resourceScheme == cmyker-jetvcs && cmykerJetVCS.revFileExists"
         }
       ],
       "editor/title": [
         {
-          "command": "cmykerJetGit.openRevFile",
+          "command": "cmykerJetVCS.openRevFile",
           "group": "navigation@-10",
-          "when": "resourceScheme == cmyker-jetgit && cmykerJetGit.revFileExists"
+          "when": "resourceScheme == cmyker-jetvcs && cmykerJetVCS.revFileExists"
         }
       ]
     },
     "configuration": {
-      "title": "JetGit",
+      "title": "JetVCS",
       "properties": {
-        "cmykerJetGit.pullStrategy": {
+        "cmykerJetVCS.pullStrategy": {
           "type": "string",
           "enum": [
             "merge",
@@ -226,7 +253,7 @@
           "default": "merge",
           "description": "How Pull integrates upstream changes."
         },
-        "cmykerJetGit.smartCommit": {
+        "cmykerJetVCS.smartCommit": {
           "type": "boolean",
           "default": false,
           "description": "Commit all changes when there are no staged changes, without asking."
@@ -235,20 +262,23 @@
     },
     "submenus": [
       {
-        "id": "cmykerJetGit.editor",
-        "label": "JetGit"
+        "id": "cmykerJetVCS.editor",
+        "label": "JetVCS"
       }
     ]
   },
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:vscode": "node test/run-vscode.js",
-    "package": "vsce package -o jetgit.vsix",
+    "package": "vsce package -o jetvcs.vsix",
     "pretest:vscode": "npm run package"
   },
   "devDependencies": {
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.0.0",
     "playwright-core": "^1.65.2"
+  },
+  "dependencies": {
+    "@vscode/codicons": "0.0.36"
   }
 }

@@ -1,22 +1,80 @@
 'use strict';
 
-function createCommitReview({ h, post, menu, changes }) {
+function createCommitReview({ h, post, menu, changes, ui, save, buildTree }) {
+  const icon = name => h('span', { class: 'codicon codicon-' + name, 'aria-hidden': 'true' });
+  const button = (name, label, onclick) => h('button', { class: 'review-tool', title: label, 'aria-label': label, onclick }, icon(name));
+  const filter = h('input', { type: 'search', placeholder: 'Filter files', 'aria-label': 'Filter changed files' });
+  const matchInfo = h('div', { class: 'review-results', role: 'status' });
+  const files = h('div', { class: 'review-files' });
+  const layout = button('list-tree', 'View as Tree', () => {
+    ui.reviewView = ui.reviewView === 'tree' ? 'list' : 'tree';
+    save();
+    drawFiles();
+  });
+  const tools = h('div', { class: 'review-tools' },
+    h('div', { class: 'review-filter' }, icon('filter'), filter),
+    button('target', 'Select Active File', () => post({ type: 'revealActiveFile' })),
+    layout,
+    button('expand-all', 'Expand All', () => { closed().clear(); drawFiles(); }),
+    button('collapse-all', 'Collapse All', () => {
+      for (const [label] of groups) closed().add(label);
+      drawFiles();
+    }));
+  changes.replaceChildren(tools, matchInfo, files);
+
   const title = h('strong');
   const subtitle = h('span', { class: 'dim' });
   const progress = h('span', { role: 'status' });
   const actions = h('div', { class: 'review-actions' });
   const body = h('div', { class: 'review-diff', tabindex: '0' });
+  const prevFile = button('arrow-left', 'Previous File', () => moveFile(-1));
+  const nextFile = button('arrow-right', 'Next File', () => moveFile(1));
+  const fileCount = h('span', { class: 'review-position', title: 'File' });
+  const prevDiff = button('arrow-up', 'Previous Difference', () => moveDiff(-1));
+  const nextDiff = button('arrow-down', 'Next Difference', () => moveDiff(1));
+  const diffCount = h('span', { class: 'review-position', title: 'Difference' });
   const pane = h('section', { class: 'review-pane', 'aria-label': 'Change preview' },
-    h('header', {}, title, subtitle, progress, actions), body);
-  let selected, root, request = 0, signature, pending = false;
+    h('div', { class: 'review-tools' }, prevDiff, diffCount, nextDiff, h('span', { class: 'review-divider' }),
+      prevFile, fileCount, nextFile, progress, actions),
+    h('header', {}, title, subtitle), body);
+  let selected, root, request = 0, signature, pending = false, restoreFileFocus = false;
+  let groups = [], rows = [], differences = [], difference = 0;
   const collapsed = new Set(['Unversioned Files']);
+  const filteredClosed = new Set();
+  const closed = () => filter.value.trim() ? filteredClosed : collapsed;
   // Adding a new file to the index must not move it under the other group checkbox.
   let newFiles = new Set();
 
+  function updatePosition(label, back, forward, index, total) {
+    back.disabled = index <= 0;
+    forward.disabled = index + 1 >= total;
+    label.textContent = total ? (index + 1) + ' / ' + total : '–';
+    label.setAttribute('aria-label', total ? label.title + ' ' + (index + 1) + ' of ' + total : 'No ' + label.title.toLowerCase() + 's');
+  }
+
+  function moveDiff(step) {
+    differences[difference]?.classList.remove('review-current');
+    difference = Math.max(0, Math.min(differences.length - 1, difference + step));
+    if (differences.length > 1) differences[difference].classList.add('review-current');
+    if (step) differences[difference]?.scrollIntoView({ block: 'start' });
+    updatePosition(diffCount, prevDiff, nextDiff, difference, differences.length);
+  }
+
+  function moveFile(step, focus = false) {
+    const row = rows[rows.indexOf(selected) + step];
+    if (row) choose(row, focus);
+  }
+
   function setBusy(busy) {
+    // Making the panel inert releases keyboard focus while Git updates the index.
+    if (busy) restoreFileFocus = document.activeElement === selected?.button;
     pending = busy;
     pane.closest('#commitTab').inert = busy;
     progress.textContent = busy ? 'Applying…' : '';
+    if (!busy && restoreFileFocus) {
+      selected?.button.focus({ preventScroll: true });
+      restoreFileFocus = false;
+    }
   }
 
   function action(name, index, token) {
@@ -48,11 +106,14 @@ function createCommitReview({ h, post, menu, changes }) {
   function preview(clear) {
     if (clear) {
       signature = undefined;
+      differences = [];
+      moveDiff(0);
       body.textContent = selected ? 'Loading changes…' : 'Select a file to review its changes.';
       body.scrollTop = 0;
     }
     const id = ++request;
-    title.textContent = selected?.entry.path || '';
+    title.title = selected?.entry.path || '';
+    title.replaceChildren(...(selected ? [h('bdi', null, title.title)] : []));
     subtitle.textContent = selected ? selected.staged ? 'HEAD → Staged' : selected.entry.untracked ? 'Unversioned file' : 'Staged → Working tree' : '';
     actions.replaceChildren();
     if (!selected) return;
@@ -71,24 +132,30 @@ function createCommitReview({ h, post, menu, changes }) {
         } }, label));
       }
     }
-    actions.append(h('button', { onclick: () => openDiff(selected, root) }, 'Open in Diff Editor'));
+    actions.append(button('diff', 'Open in Diff Editor', () => openDiff(selected, root)));
     if (!staged && !entry.untracked)
-      actions.append(h('button', { title: 'Restore the working file from the Git index', onclick: () => action('rollback') }, 'Roll Back File…'));
+      actions.append(button('discard', 'Roll Back File…', () => action('rollback')));
     post({ type: 'reviewPreview', id, root, file: entry.path, staged });
   }
 
-  function choose(row) {
+  function choose(row, focus = false, refresh = false) {
+    const changed = selected?.key !== row?.key || selected?.staged !== row?.staged;
+    selected?.button.setAttribute('aria-pressed', 'false');
     selected = row;
-    for (const button of changes.querySelectorAll('.review-name'))
-      button.setAttribute('aria-pressed', String(button.dataset.key === row.key));
-    preview(true);
+    if (row) {
+      row.button.setAttribute('aria-pressed', 'true');
+      if (focus) row.button.focus({ preventScroll: true });
+      if (focus || changed) row.button.scrollIntoView({ block: 'nearest' });
+    }
+    updatePosition(fileCount, prevFile, nextFile, rows.indexOf(row), rows.length);
+    if (changed || refresh || !row) preview(changed || !row);
   }
 
-  function inclusionBox(entries, label) {
+  function inclusionBox(entries, label, matching = false) {
     const checked = entries.every(e => e.staged && !e.changed);
     const mixed = !checked && entries.some(e => e.staged);
     const box = h('input', { type: 'checkbox', checked, 'aria-label': label,
-      title: (checked ? 'Exclude ' : 'Include ') + label, onclick: event => {
+      title: (checked ? 'Exclude ' : 'Include ') + (matching ? 'matching files in ' : '') + label, onclick: event => {
         event.preventDefault();
         if (pending) return;
         setBusy(true);
@@ -100,8 +167,13 @@ function createCommitReview({ h, post, menu, changes }) {
 
   function render(state) {
     const nextRoot = state.repos?.[state.repo]?.root;
-    const prev = nextRoot === root ? selected : undefined;
-    if (nextRoot !== root) newFiles.clear();
+    if (nextRoot !== root) {
+      selected = undefined;
+      newFiles.clear();
+      filter.value = '';
+      collapsed.clear();
+      collapsed.add('Unversioned Files');
+    }
     root = nextRoot;
     const tracked = [], unversioned = [], conflicts = [];
     for (const entry of state.status) {
@@ -111,41 +183,136 @@ function createCommitReview({ h, post, menu, changes }) {
     }
     newFiles = new Set(unversioned.map(e => e.path));
     unversioned.sort((a, b) => a.path.localeCompare(b.path));
-    const rows = [];
-    const elements = [];
-    for (const [label, entries] of [['Changes', tracked], ['Unversioned Files', unversioned], ['Merge Conflicts', conflicts]]) {
-      if (!entries.length) continue;
-      const closed = collapsed.has(label);
-      const toggle = () => {
-        if (closed) collapsed.delete(label); else collapsed.add(label);
-        render(state);
-      };
-      const count = entries.length + (entries.length === 1 ? ' file' : ' files');
-      elements.push(h('div', { class: 'review-group' },
-        h('button', { 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggle }, closed ? '▸' : '▾'),
-        entries === conflicts ? null : inclusionBox(entries, label),
-        h('button', { class: 'review-label', onclick: toggle }, label, h('span', { class: 'dim' }, ' ' + count))));
-      for (const entry of entries) {
-        const key = (entry.untracked ? 'new:' : 'file:') + entry.path;
-        const staged = entry.staged && (!entry.changed || (prev?.key === key && prev.entry.changed && prev.staged));
-        const row = { entry, staged, key };
-        rows.push(row);
-        if (closed) continue;
-        const checkbox = entry.conflicted ? null : inclusionBox([entry], entry.path);
-        const name = h('button', { class: 'review-name', 'data-key': key, title: entry.path,
-          onclick: () => choose(row) }, entry.path);
-        const status = entry.staged ? entry.index : entry.work;
-        elements.push(h('div', { class: 'review-row', oncontextmenu: event => fileMenu(event, row) }, checkbox, name, h('span', { class: 'st-' + status }, status)));
-      }
-    }
-    changes.replaceChildren(...(elements.length ? elements : [h('p', { class: 'empty' }, 'No local changes.')]));
-    selected = rows.find(row => row.key === prev?.key) || rows.find(row => row.entry.path === prev?.entry.path) || rows[0];
-    if (selected) {
-      for (const button of changes.querySelectorAll('.review-name'))
-        button.setAttribute('aria-pressed', String(button.dataset.key === selected.key));
-    }
-    preview(!selected || prev?.key !== selected.key || prev?.staged !== selected.staged);
+    groups = [['Changes', tracked], ['Unversioned Files', unversioned], ['Merge Conflicts', conflicts]];
+    drawFiles(true);
   }
+
+  function drawFiles(refresh = false, revealPath) {
+    const tree = ui.reviewView === 'tree';
+    layout.title = tree ? 'View as List' : 'View as Tree';
+    layout.setAttribute('aria-label', layout.title);
+    layout.replaceChildren(icon(tree ? 'list-flat' : 'list-tree'));
+    const query = filter.value.trim().toLowerCase();
+    const focus = files.contains(document.activeElement) && document.activeElement.matches('.review-name');
+    const elements = [];
+    rows = [];
+    let hiddenIncluded = 0;
+    for (const [label, all] of groups) {
+      const entries = query ? all.filter(e => e.path.toLowerCase().includes(query)) : all;
+      hiddenIncluded += all.filter(e => e.staged).length - entries.filter(e => e.staged).length;
+      if (!entries.length) continue;
+      const revealHere = entries.some(e => e.path === revealPath);
+      if (revealHere) closed().delete(label);
+      const muted = label === 'Merge Conflicts';
+
+      function group(key, name, items, depth) {
+        const folded = closed().has(key);
+        const toggle = event => {
+          if (folded) closed().delete(key); else closed().add(key);
+          drawFiles();
+          if (!event.detail) files.querySelector('[data-group="' + CSS.escape(key) + '"]')?.focus();
+        };
+        const included = items.filter(e => e.staged && !e.changed).length;
+        const partial = items.filter(e => e.staged && e.changed).length;
+        const count = partial ? items.length + ' · ' + partial + ' partial'
+          : included ? included + '/' + items.length : String(items.length);
+        const path = depth ? key.slice(label.length + 1) : label;
+        const info = included + ' of ' + items.length + (items.length === 1 ? ' file' : ' files') + ' included' + (partial ? ', ' + partial + ' partially included' : '') + (query ? ' among matches' : '');
+        elements.push(h('div', { class: 'review-group' + (depth ? ' review-folder' : ''), style: indent(depth) },
+          h('button', { 'data-group': key, 'aria-label': path, 'aria-expanded': String(!folded), onclick: toggle },
+            icon(folded ? 'chevron-right' : 'chevron-down')),
+          muted ? null : inclusionBox(items, depth ? path + ' folder' : label, !!query),
+          h('button', { class: 'review-label', title: path, 'aria-label': 'Toggle ' + path, onclick: toggle },
+            depth ? icon(folded ? 'folder' : 'folder-opened') : null, h('span', null, name)),
+          h('span', { class: 'review-count', title: info, 'aria-label': info }, count)));
+        return !folded;
+      }
+
+      if (!group(label, label, entries, 0)) continue;
+      if (!tree) {
+        for (const entry of entries) elements.push(addFile(entry, 1, false));
+        continue;
+      }
+      const { root: node, compact } = buildTree(entries);
+      function contents(n) {
+        return [...n.files, ...[...n.dirs.values()].flatMap(contents)];
+      }
+      function walk(n, prefix, depth) {
+        for (const [dir, child] of [...n.dirs].sort(([a], [b]) => a.localeCompare(b))) {
+          const folder = compact(dir, child);
+          const path = prefix + folder.name;
+          const key = label + '/' + path;
+          if (revealHere && revealPath.startsWith(path + '/')) closed().delete(key);
+          if (group(key, folder.name, contents(folder.n), depth)) walk(folder.n, path + '/', depth + 1);
+        }
+        for (const entry of n.files) elements.push(addFile(entry, depth, true));
+      }
+      walk(node, '', 1);
+    }
+    const empty = query ? 'No matching files.' : 'No local changes.';
+    files.replaceChildren(...(elements.length ? elements : [h('p', { class: 'empty' }, empty)]));
+    matchInfo.textContent = hiddenIncluded ? hiddenIncluded + ' included outside this filter' : '';
+    // A replacement in the editor can share its path with a staged deletion.
+    const match = rows.find(row => row.entry.path === revealPath && row.entry.untracked)
+      || rows.find(row => row.entry.path === revealPath)
+      || rows.find(row => row.key === selected?.key)
+      || rows.find(row => row.entry.path === selected?.entry.path)
+      || rows[0];
+    choose(match, focus || revealPath !== undefined, refresh);
+  }
+
+  function indent(depth, offset = 0) {
+    return 'padding-left:' + (6 + Math.min(depth, 6) * 14 + offset) + 'px';
+  }
+
+  function addFile(entry, depth, tree) {
+    const key = (entry.untracked ? 'new:' : 'file:') + entry.path;
+    const staged = entry.staged && (!entry.changed || (selected?.key === key && selected.entry.changed && selected.staged));
+    const row = { entry, staged, key };
+    const slash = entry.path.lastIndexOf('/');
+    const name = entry.path.slice(slash + 1);
+    row.button = h('button', { class: 'review-name', 'data-key': key, title: entry.path, 'aria-label': entry.path,
+      'aria-pressed': 'false', onclick: () => choose(row),
+      onfocus: () => { if (row !== selected && row.button.matches(':focus-visible')) choose(row); },
+      ondblclick: () => openDiff(row, root), onkeydown: e => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (e.key === 'ArrowDown') moveFile(1, true);
+        else if (e.key === 'ArrowUp') moveFile(-1, true);
+        else if (e.key === 'Home') choose(rows[0], true);
+        else if (e.key === 'End') choose(rows.at(-1), true);
+        else if (e.key === 'Enter') openDiff(row, root);
+        else if (e.key === ' ') checkbox?.click();
+        else return;
+        e.preventDefault();
+      } }, icon('file'), h('span', null, name),
+      !tree && slash > 0 ? h('span', { class: 'dim' }, entry.path.slice(0, slash)) : null);
+    const checkbox = entry.conflicted ? null : inclusionBox([entry], entry.path);
+    const status = entry.staged ? entry.index : entry.work;
+    const element = h('div', { class: 'review-row', style: indent(depth, 20), oncontextmenu: event => fileMenu(event, row) },
+      checkbox, row.button, h('span', { class: 'st-' + status }, status));
+    rows.push(row);
+    return element;
+  }
+
+  function reveal(path) {
+    if (!groups.some(([, entries]) => entries.some(e => e.path === path))) return false;
+    filter.value = '';
+    drawFiles(false, path);
+    return true;
+  }
+
+  filter.addEventListener('input', () => {
+    filteredClosed.clear();
+    drawFiles();
+  });
+  filter.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      filter.value = '';
+      drawFiles();
+    } else if ((e.key === 'ArrowDown' || e.key === 'Enter') && rows.length) choose(rows[0], true);
+    else return;
+    e.preventDefault();
+  });
 
   function receive(message) {
     if (!selected || message.id !== request) return;
@@ -154,6 +321,8 @@ function createCommitReview({ h, post, menu, changes }) {
     if (signature === next) return;
     signature = next;
     if (!hunks.length) {
+      differences = [];
+      moveDiff(0);
       body.textContent = notice || header?.trim() || 'No text differences.';
       return;
     }
@@ -186,7 +355,11 @@ function createCommitReview({ h, post, menu, changes }) {
       return h('section', {}, controls, code);
     });
     body.replaceChildren(...sections);
+    differences = sections;
+    difference = 0;
+    moveDiff(0);
   }
 
-  return { pane, render, receive, setBusy, done: () => setBusy(false), refreshPreview: () => preview(false), reset: () => { selected = undefined; root = undefined; preview(true); } };
+  return { pane, render, receive, reveal, setBusy, done: () => setBusy(false), refreshPreview: () => preview(false),
+    reset: () => { selected = undefined; root = undefined; groups = []; drawFiles(); } };
 }

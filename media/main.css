@@ -24,7 +24,12 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 .toolbar { display: flex; gap: 6px; align-items: center; padding: 4px 8px; flex: none; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .toolbar input[type=text] { width: 220px; }
 .toolbar select { max-width: 180px; }
-.icon-btn { padding: 2px 6px; }
+.icon-btn { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; padding: 2px 6px; }
+.icon-btn.busy { max-width: min(45vw, 380px); overflow: hidden; }
+.icon-btn .codicon { flex: none; }
+button:focus-visible, .splitter:focus-visible, .b-item:focus-visible, .b-group:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
+}
 #app[data-mode=panel] .toolbar { flex-wrap: wrap; }
 .tabs .sync, .toolbar .sync { margin-left: 2px; white-space: nowrap; }
 
@@ -52,6 +57,7 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 #branches { width: 200px; flex: none; border-right: 1px solid var(--vscode-panel-border, transparent); padding-bottom: 8px; }
 #branches .filter { position: sticky; top: 0; padding: 4px; background: var(--vscode-panel-background, var(--vscode-editor-background)); z-index: 2; }
 #branches .filter input { width: 100%; }
+#branches button.b-item, #branches button.b-group { text-align: left; width: 100%; border: none; border-radius: 0; }
 .b-group { padding: 4px 8px 2px; font-weight: 600; opacity: .8; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
 .b-item { padding: 1px 8px 1px 18px; height: 22px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; display: flex; gap: 6px; align-items: center; }
 .b-item:hover { background: var(--vscode-list-hoverBackground); }
@@ -62,6 +68,12 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 .b-item.sub { padding-left: 30px; }
 .b-item.in-dir { padding-left: 34px; }
 .b-item.sub.in-dir { padding-left: 46px; }
+.branch-icon { flex: none; display: grid; place-items: center; width: 18px; height: 20px; }
+.branch-icon > * { grid-area: 1 / 1; }
+.favorite { display: flex; padding: 1px; align-items: center; }
+.favorite[aria-pressed=true] { color: var(--vscode-charts-yellow, var(--vscode-editorWarning-foreground)); }
+.b-item:not(:hover):not(:focus-within) .favorite[aria-pressed=false],
+.b-item:is(:hover, :focus-within) .branch-icon > .codicon { visibility: hidden; }
 .b-dir { opacity: .9; }
 .b-dir .tw { width: 10px; flex: none; opacity: .7; font-size: 10px; }
 .b-sub { padding: 1px 8px 1px 18px; opacity: .8; }
@@ -106,7 +118,11 @@ input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focu
 #details { width: 360px; flex: none; border-left: 1px solid var(--vscode-panel-border, transparent); padding: 8px; user-select: text; }
 /* details pane only shows once a commit is selected */
 .main:not(.has-details) > #details, .main:not(.has-details) > .sp-d { display: none; }
-#details .subject { font-weight: 600; white-space: pre-wrap; margin-bottom: 6px; }
+#details .files-h ~ .commit-message {
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--vscode-panel-border);
+}
+#details .range-end { margin-left: auto; font: 11px var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground); }
+#details .subject { overflow-wrap: anywhere; font-weight: 600; white-space: pre-wrap; margin-bottom: 6px; }
 #details .meta { opacity: .8; margin: 2px 0; font-size: 12px; }
 #details .hash { font-family: var(--vscode-editor-font-family); }
 #details .refs { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; min-width: 0; }
@@ -187,10 +203,11 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 #commitForm .chip { align-self: flex-start; font-size: 11px; padding: 0 6px; border-radius: 8px; cursor: pointer; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 
 /* menus & modal */
-.menu { position: fixed; z-index: 100; min-width: 240px; padding: 4px 0; background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, #555)); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+.menu { position: fixed; z-index: 100; min-width: min(240px, 100vw); max-width: calc(100vw - 4px); max-height: calc(100vh - 6px); overflow: auto; outline: none; padding: 4px 0; background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, #555)); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
 .mi { display: flex; padding: 3px 14px; gap: 24px; cursor: default; white-space: nowrap; }
 .mi .k { margin-left: auto; opacity: .6; }
-.mi:hover:not(.off) { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, inherit); }
+.mi > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.mi:is(:hover, :focus-visible):not(.off) { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, inherit); }
 .mi.off { opacity: .4; }
 .msep { height: 1px; margin: 4px 0; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, #555)); }
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 200; }
@@ -246,7 +263,17 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 .narrow .toolbar .acts { width: 100%; gap: 2px; }
 .narrow .toolbar .acts > :last-child { margin-left: auto; }
 .narrow .icon-btn .lbl { display: none; }
-.narrow .icon-btn .ic { font-size: 14px; }
+/* Keep the action row on one line at typical split-editor widths. */
+@media (min-width: 640px) and (max-width: 1110px) {
+  .toolbar .icon-btn .lbl { display: none; }
+  .toolbar .filters select { max-width: 15vw; }
+  .toolbar .acts .icon-btn { padding: 2px 4px; }
+  .toolbar .log-search { width: min(25vw, 220px); }
+  .toolbar .log-filter-summary { max-width: 10ch; }
+}
+@media (max-width: 390px) {
+  .narrow .toolbar .log-filter-summary { max-width: 8ch; }
+}
 .br-toggle.on { background: var(--vscode-button-secondaryBackground); }
 
 .narrow .main { flex-direction: column; position: relative; }
@@ -270,8 +297,20 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 
 #app[data-mode=commit] .tabs { min-height: 28px; }
 #app[data-mode=commit] #commitTab { flex-direction: row; }
-.review-sidebar { display: flex; flex-direction: column; min-width: 0; width: clamp(240px, 32%, 520px); border-right: 1px solid var(--vscode-panel-border); }
-.review-sidebar #changes { min-width: 0; }
+.review-sidebar { display: flex; flex-direction: column; min-width: 0; width: clamp(235px, var(--review-width, 32%), 100% - 308px); border-right: 1px solid var(--vscode-panel-border); }
+.review-options { display: flex; align-items: center; gap: 6px; }
+.review-options label { display: flex; align-items: center; gap: 4px; }
+.review-options input { margin: 0; accent-color: var(--vscode-focusBorder); }
+.review-sidebar { overflow-y: auto; }
+.review-sidebar #changes { min-width: 0; min-height: 108px; }
+.review-sidebar #msg { min-height: 36px; max-height: clamp(40px, 100vh - 245px, 160px); }
+#app[data-mode=commit] .tabs strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#app[data-mode=commit] .tabs select { max-width: 42%; }
+.review-sidebar #commitForm .split .main { justify-content: center; border-radius: 3px; }
+@media (max-height: 365px) {
+  .review-sidebar #commitForm { gap: 3px; padding: 3px 6px 5px; }
+  .review-sidebar #msg { max-height: 40px; }
+}
 .review-sidebar #commitForm { order: 0; border-top: 1px solid var(--vscode-panel-border); }
 .review-sidebar #commitForm .chip { display: none; }
 .review-sidebar .split { gap: 5px; }
@@ -298,5 +337,9 @@ body.vscode-dark .fic, body.vscode-high-contrast .fic { color: color-mix(in srgb
 .review-hunk code { margin-right: auto; }
 @media (max-width: 580px) {
   #app[data-mode=commit] #commitTab { flex-direction: column; }
-  .review-sidebar { width: 100%; max-height: 55%; flex: 1; }
+  .review-sidebar + .splitter { display: none; }
+  #app[data-mode=commit] #commitTab { overflow: auto; }
+  .review-sidebar { width: 100%; min-height: 212px; flex: 1; }
+  .review-sidebar #msg { max-height: clamp(40px, 50vh - 214px, 120px); }
+  #app[data-mode=commit] .review-pane { min-height: 135px; }
 }

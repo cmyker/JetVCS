@@ -1,8 +1,59 @@
-(function () {
+'use strict';
+
+// Keep the source panes immutable. All decisions stay in the preview until Apply.
+function mergeSession(source) {
+  const chunks = source.map(c => {
+    if (c.type === 'equal') return { ...c, original: c.lines };
+    const active = c.kind === 'conflict' ? 'pending' : 'applied';
+    const l = c.kind === 'theirs' ? 'none' : active;
+    const r = c.kind === 'ours' ? 'none' : active;
+    const chunk = { ...c, l, r, initial: { l, r } };
+    chunk.lines = result(chunk);
+    return chunk;
+  });
+  const changes = chunks.filter(c => c.type === 'change');
+  const dirty = () => chunks.some(c => c.edited || (c.initial && (c.l !== c.initial.l || c.r !== c.initial.r)));
+  const resolved = c => c.l !== 'pending' && c.r !== 'pending';
+
+  function result(c) {
+    if (c.type === 'equal') return c.original;
+    if (c.l === 'applied' && c.r === 'applied' && c.kind !== 'both') return c.ours.concat(c.theirs);
+    if (c.l === 'applied') return c.ours;
+    if (c.r === 'applied') return c.theirs;
+    return c.base;
+  }
+  function decide(c, side, choice) {
+    const replacesText = c[side] === 'applied' || choice === 'applied';
+    c[side] = choice;
+    if (c.kind === 'both') c[side === 'l' ? 'r' : 'l'] = choice;
+    if (replacesText) {
+      c.edited = false;
+      c.lines = result(c);
+    }
+  }
+  function edit(c, text) {
+    const expected = result(c);
+    c.edited = text !== expected.join('\n');
+    c.lines = c.edited ? (text ? text.split('\n') : []) : expected;
+  }
+  function applyPending(conflicts, which) {
+    for (const c of changes) {
+      if ((c.kind === 'conflict') !== conflicts || c.edited) continue;
+      for (const side of ['l', 'r']) {
+        if ((which === side || which === 'all') && c[side] === 'pending') decide(c, side, 'applied');
+      }
+    }
+  }
+  return { chunks, changes, resolved, dirty, decide, edit, applyPending };
+}
+
+if (typeof module === 'object') module.exports = { mergeSession };
+else (function () {
   const vscode = acquireVsCodeApi();
   const post = (m) => vscode.postMessage(m);
   const root = document.getElementById('merge');
-  let chunks = [];      // { type, kind, base, ours, theirs, lines, l, r, edited }
+  let session, chunks, replaceEdit;
+  const bulkControls = [];
   let labels = { ours: '', theirs: '' };
   let file = '';
   let cur = -1;         // focused change index
@@ -25,43 +76,40 @@
 
   window.addEventListener('message', (ev) => {
     const m = ev.data;
+    if (m.type === 'resume') {
+      root.inert = false;
+      if (m.replace) replaceEdit?.();
+      replaceEdit = undefined;
+      return;
+    }
     if (m.type !== 'init') return;
     file = m.file; labels = m.labels;
-    chunks = m.chunks.map(c => c.type === 'equal' ? { ...c } : {
-      ...c, lines: c.base.slice(),
-      // l / r: 'pending' | 'applied' | 'ignored' | 'none' (side did not change)
-      l: c.kind === 'theirs' ? 'none' : 'pending',
-      r: c.kind === 'ours' ? 'none' : 'pending',
-      edited: false
-    });
+    session = mergeSession(m.chunks);
+    chunks = session.chunks;
     render();
     next(1);
   });
   post({ type: 'ready' });
 
-  const changes = () => chunks.filter(c => c.type === 'change');
-  const resolved = (c) => c.l !== 'pending' && c.r !== 'pending';
-  const unresolved = () => changes().filter(c => !resolved(c));
+  const resolved = c => session.resolved(c);
+  const unresolved = () => session.changes.filter(c => !resolved(c));
 
-  function apply(c, side) {
-    const lines = side === 'l' ? c.ours : c.theirs;
-    const other = side === 'l' ? 'r' : 'l';
-    c.lines = c[other] === 'applied' && c.kind === 'conflict' ? c.lines.concat(lines) : lines.slice();
-    c[side] = 'applied';
-    if (c.kind === 'both') c[other] = 'applied';
+  function request(message) {
+    root.inert = true;
+    post(message);
   }
-  function ignore(c, side) { c[side] = 'ignored'; if (c.kind === 'both') c[side === 'l' ? 'r' : 'l'] = 'ignored'; }
-  function applyNonConflicting(which) {
-    for (const c of changes()) {
-      if (c.kind === 'conflict' || resolved(c)) continue;
-      if (which === 'l' && c.kind === 'theirs') continue;
-      if (which === 'r' && c.kind === 'ours') continue;
-      apply(c, c.kind === 'theirs' ? 'r' : 'l');
-    }
-    render();
+  function bulk(label, title, conflicts, which) {
+    const button = h('button', { title, class: conflicts ? 'secondary' : '',
+      onclick: () => { session.applyPending(conflicts, which); render(); } }, label);
+    bulkControls.push(() => {
+      button.disabled = !session.changes.some(c => (c.kind === 'conflict') === conflicts &&
+        !c.edited && (which === 'all' ? !resolved(c) : c[which] === 'pending'));
+    });
+    return button;
   }
 
   function render() {
+    bulkControls.length = 0;
     const un = unresolved();
     const conflicts = un.filter(c => c.kind === 'conflict').length;
     const status = un.length ? `${conflicts} conflict${conflicts === 1 ? '' : 's'}, ${un.length - conflicts} change${un.length - conflicts === 1 ? '' : 's'} left` : 'All changes have been processed.';
@@ -69,9 +117,9 @@
       h('button', { title: 'Previous change (Shift+F7)', onclick: () => next(-1) }, '↑'),
       h('button', { title: 'Next change (F7)', onclick: () => next(1) }, '↓'),
       h('span', { class: 'sep' }),
-      h('button', { title: 'Apply non-conflicting changes from the left side', onclick: () => applyNonConflicting('l') }, '⇉ Left'),
-      h('button', { title: 'Apply all non-conflicting changes', onclick: () => applyNonConflicting('all') }, '⇶ All non-conflicting'),
-      h('button', { title: 'Apply non-conflicting changes from the right side', onclick: () => applyNonConflicting('r') }, 'Right ⇇'),
+      bulk('⇉ Left', 'Apply non-conflicting changes from the left side', false, 'l'),
+      bulk('⇶ All non-conflicting', 'Apply all non-conflicting changes', false, 'all'),
+      bulk('Right ⇇', 'Apply non-conflicting changes from the right side', false, 'r'),
       h('div', { class: 'spacer' }),
       h('span', { class: 'm-status' + (un.length ? '' : ' ok') }, status));
     const head = h('div', { class: 'm-grid m-head' },
@@ -81,15 +129,18 @@
     let ln = { l: 1, r: 1 };
     const body = h('div', { class: 'm-body', tabindex: '0' }, chunks.map((c, i) => band(c, i, ln)));
     const foot = h('div', { class: 'm-foot' },
-      h('button', { class: 'secondary', onclick: () => post({ type: 'accept', side: 'ours' }) }, 'Accept Left'),
-      h('button', { class: 'secondary', onclick: () => post({ type: 'accept', side: 'theirs' }) }, 'Accept Right'),
+      bulk('Accept Left', 'Accept pending left changes in conflicts without manual edits', true, 'l'),
+      bulk('Accept Right', 'Accept pending right changes in conflicts without manual edits', true, 'r'),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'secondary', onclick: () => post({ type: 'cancel' }) }, 'Cancel'),
-      h('button', { class: 'primary', onclick: () => post({ type: 'apply', lines: chunks.flatMap(c => c.lines), unresolved: unresolved().length }) }, 'Apply'));
+      h('button', { class: 'secondary', onclick: () => request({ type: 'cancel', dirty: session.dirty() }) }, 'Cancel'),
+      h('button', { class: 'primary', disabled: !!un.length,
+        title: un.length ? 'Resolve all changes before applying' : 'Save and stage the merge result',
+        onclick: () => request({ type: 'apply', lines: chunks.flatMap(c => c.lines), unresolved: unresolved().length }) }, 'Apply'));
     const top = root.querySelector('.m-body') ? root.querySelector('.m-body').scrollTop : 0;
     root.replaceChildren(tb, head, body, foot);
-    body.scrollTop = top;
+    bulkControls.forEach(update => update());
     autosize();
+    body.scrollTop = top;
   }
 
   function code(lines, start) {
@@ -99,10 +150,10 @@
   function band(c, i, ln) {
     if (c.type === 'equal') {
       const el = h('div', { class: 'm-grid band eq' },
-        h('div', { class: 'c' }, code(c.lines, ln.l)), h('div', { class: 'g' }),
+        h('div', { class: 'c' }, code(c.original, ln.l)), h('div', { class: 'g' }),
         h('div', { class: 'c mid' }, editor(c)), h('div', { class: 'g' }),
-        h('div', { class: 'c' }, code(c.lines, ln.r)));
-      ln.l += c.lines.length; ln.r += c.lines.length;
+        h('div', { class: 'c' }, code(c.original, ln.r)));
+      ln.l += c.original.length; ln.r += c.original.length;
       return el;
     }
     const done = resolved(c);
@@ -112,14 +163,30 @@
       if (st !== 'pending') return 'c side done';
       return 'c side ' + (c.kind === 'conflict' ? 'conflict' : 'changed') + ((side === 'l' ? c.ours : c.theirs).length ? '' : ' empty');
     };
-    const gut = (side) => c[side] === 'pending' ? h('div', { class: 'g' },
-      h('button', { class: 'ap', title: side === 'l' ? 'Accept left' : 'Accept right', onclick: () => { apply(c, side); cur = i; render(); } }, side === 'l' ? '»' : '«'),
-      h('button', { class: 'ig', title: 'Ignore', onclick: () => { ignore(c, side); cur = i; render(); } }, '×')) : h('div', { class: 'g' });
+    const gut = side => {
+      const name = side === 'l' ? 'left' : 'right';
+      const button = (label, choice, glyph, cls) => {
+        const title = label + ' ' + name;
+        const commit = () => { session.decide(c, side, choice); cur = i; render(); };
+        return h('button', { class: cls, title, 'aria-label': title, onclick: () => {
+          if (c.edited && (choice === 'applied' || c[side] === 'applied')) {
+            replaceEdit = commit;
+            request({ type: 'replaceEdit' });
+          } else commit();
+        } }, glyph);
+      };
+      return h('div', { class: 'g' }, c[side] === 'none' ? null : c[side] === 'pending'
+        ? [button('Accept', 'applied', side === 'l' ? '»' : '«', 'ap'), button('Ignore', 'ignored', '×', 'ig')]
+        : button('Undo', 'pending', '↶', 'ig'));
+    };
     const el = h('div', { class: 'm-grid band ch' + (done ? ' resolved' : ' ' + c.kind) + (i === cur ? ' cur' : ''), 'data-i': i },
       h('div', { class: cls('l') }, code(c.ours, ln.l)), gut('l'),
       h('div', { class: 'c mid ' + (done ? 'done' : c.kind === 'conflict' ? 'conflict' : 'changed') },
         editor(c),
-        !done && c.edited ? h('button', { class: 'mark', title: 'Mark this change as resolved', onclick: () => { c.l = c.l === 'pending' ? 'ignored' : c.l; c.r = c.r === 'pending' ? 'ignored' : c.r; render(); } }, '✓ Resolved') : null),
+        !done ? h('button', { class: 'mark', hidden: !c.edited, title: 'Mark this change as resolved', onclick: () => {
+          for (const side of ['l', 'r']) if (c[side] === 'pending') session.decide(c, side, 'ignored');
+          render();
+        } }, '✓ Resolved') : null),
       gut('r'),
       h('div', { class: cls('r') }, code(c.theirs, ln.r)));
     ln.l += c.ours.length; ln.r += c.theirs.length;
@@ -129,17 +196,15 @@
   function editor(c) {
     const ta = h('textarea', { class: 'res' + (c.lines.length ? '' : ' empty'), spellcheck: 'false', wrap: 'soft', value: c.lines.join('\n'),
       oninput: (e) => {
-        c.lines = e.target.value === '' ? [] : e.target.value.split('\n');
+        const edited = !!c.edited;
+        session.edit(c, e.target.value);
+        if (edited !== c.edited) bulkControls.forEach(update => update());
         e.target.classList.toggle('empty', !c.lines.length);
-        if (c.type === 'change' && !c.edited) { c.edited = true; render(); focusEnd(c); return; }
+        const mark = e.target.nextElementSibling;
+        if (mark) mark.hidden = !c.edited;
         fit(e.target);
       } });
-    ta._chunk = c;
     return ta;
-  }
-  function focusEnd(c) {
-    const ta = [...root.querySelectorAll('textarea.res')].find(t => t._chunk === c);
-    if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
   }
   function fit(ta) { ta.style.height = '0'; ta.style.height = (ta.value === '' ? 6 : ta.scrollHeight) + 'px'; }
   function autosize() { root.querySelectorAll('textarea.res').forEach(fit); }

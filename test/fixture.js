@@ -13,7 +13,7 @@ function fixture() {
     }
     process.env.GIT_CONFIG_NOSYSTEM = '1';
     process.env.GIT_CONFIG_GLOBAL = os.devNull;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jetgit-test-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jetvcs-test-'));
     const root = path.join(dir, 'workspace');
     const remote = path.join(dir, 'upstream');
     const repo = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trimEnd();
@@ -21,7 +21,7 @@ function fixture() {
     const upstream = (...args) => repo(remote, ...args);
     repo(dir, 'init', '-b', 'release', remote);
     function identity(run) {
-        run('config', 'user.name', 'JetGit Test');
+        run('config', 'user.name', 'JetVCS Test');
         run('config', 'user.email', 'test@example.invalid');
     }
     identity(upstream);

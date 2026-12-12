@@ -1,0 +1,101 @@
+/* Commit review uses a fixed toolbar over each independently scrolling pane. */
+.review-sidebar #changes {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.review-files { overflow: auto; flex: 1; min-height: 0; }
+.review-tools, .review-actions, .review-filter, .review-label, .review-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.review-tools {
+  flex: none;
+  gap: 2px;
+  min-height: 30px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+.review-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  color: var(--vscode-icon-foreground, inherit);
+}
+.review-tool:focus-visible, .review-files button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.review-filter {
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+  padding-left: 5px;
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 3px;
+  color: var(--vscode-input-foreground);
+}
+.review-filter:focus-within { border-color: var(--vscode-focusBorder); }
+.review-filter input[type=search] {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
+  color: inherit;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.review-filter input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.review-filter .codicon { font-size: 13px; }
+.review-results:not(:empty) {
+  padding: 3px 8px;
+  font-size: .92em;
+  color: var(--vscode-descriptionForeground);
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+.review-group button[aria-expanded] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.review-folder .review-label { font-weight: normal; }
+.review-count {
+  padding: 0 4px;
+  font-size: .92em;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+.review-label, .review-name { min-width: 0; gap: 6px; height: 23px; }
+.review-label span, .review-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-label .codicon, .review-name .codicon { flex: none; color: var(--vscode-icon-foreground, inherit); }
+.review-name span.dim { flex: 1 4 auto; text-align: left; }
+.review-name[aria-pressed=true]:focus {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.review-row > span { flex: none; min-width: 15px; font-size: .9em; text-align: center; }
+.review-pane .review-tools { flex-wrap: wrap; }
+.review-actions { gap: 2px; }
+.review-position { min-width: 35px; text-align: center; font-variant-numeric: tabular-nums; font-size: .92em; }
+.review-divider { width: 1px; height: 16px; margin: 0 5px; background: var(--vscode-panel-border); }
+.review-pane header { flex-wrap: nowrap; padding: 3px 9px; }
+.review-pane header strong {
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.review-pane header span { flex: none; font-size: .92em; }
+.review-pane header:has(strong:empty) { display: none; }
+.review-current .review-hunk { box-shadow: inset 2px 0 var(--vscode-focusBorder); }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+- Renamed the extension to JetVCS. The new ID is `cmyker.jetvcs`. Existing pull and smart commit settings, command shortcuts and revision links remain readable.
+- Select several commits to review their full messages and changed files. Open a combined diff for a chain of commits or review disconnected changes separately.
+- Open the three-way merge editor directly from Source Control or the Command Palette. Resolve each side independently, undo decisions and confirm before discarding a changed result with Cancel.
+- Apply checks for stale conflicts and unsaved edits before saving and staging the resolved file.
+
+## 0.7.0
+
+- Filter the Log by date, path, case, and regular expression. Pin favorite branches, compare with the current branch, and update multiple inactive branches with progress and per-branch results.
+- Review changes in a searchable tree or list. Include a folder or just the matching files, jump to the active editor file, and navigate files and differences with the keyboard or toolbar.
+- Resize the Commit file list, reuse a recent commit message, and open VS Code’s built-in stash actions and diff editor. Switching branches clears Amend.
+- Use VS Code icons, theme colors, and focus indicators. Keep the changed-file badge on Commit and the sidebar.
+
 ## 0.6.0
 
 - Select or clear all tracked changes and unversioned files independently, even when either group is collapsed.

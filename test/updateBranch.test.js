@@ -11,7 +11,7 @@ const main = 'refs/heads/main';
 function setup(t) {
     const f = fixture();
     t.after(() => {
-        try { assert.equal(f.local('for-each-ref', 'refs/jetgit/fetch'), ''); }
+        try { assert.equal(f.local('for-each-ref', 'refs/jetvcs/fetch'), ''); }
         finally { f.cleanup(); }
     });
     return f;
