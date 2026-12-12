@@ -59,6 +59,9 @@ async function main() {
                 if (await frame.locator('.b-item .nm').count()) return frame;
             }
         });
+        await page.getByText('JetGit Log', { exact: true }).first().waitFor();
+        assert.equal(await view.locator('.tabs, .tab, #commitTab').count(), 0);
+        assert.equal(await view.locator('.toolbar button.sync:visible').count(), 2);
         if (await view.locator('#app.narrow, #app.drawer').count()) await view.locator('.br-toggle').click();
         const row = name => view.locator('.b-item').filter({ has: view.getByText(name, { exact: true }) }).first();
         await row('feature').click({ button: 'right' });
@@ -217,6 +220,8 @@ async function main() {
         const commit = await waitFor('dedicated Commit view', async () => {
             for (const frame of page.frames()) if (await frame.locator('.review-name:visible').count()) return frame;
         });
+        await page.getByText('JetGit Commit', { exact: true }).first().waitFor();
+        assert.equal(await commit.locator('.tab, #log').count(), 0);
         const preview = commit.getByRole('region', { name: 'Change preview' });
         await commit.locator('[data-key="work:tracked"]').click();
         await preview.locator('pre').filter({ hasText: '+unstaged' }).waitFor();
@@ -262,6 +267,23 @@ async function main() {
         await commit.locator('#commitForm button.main').click();
         await waitFor('amended commit', () => f.local('log', '-1', '--format=%s') === 'Amended reviewed note');
         assert.equal(f.local('rev-parse', 'HEAD^'), parent);
+        // A squash from Log should open the dedicated panel with Git's suggested message.
+        await waitFor('cleared amend message', async () => await commit.locator('#msg').inputValue() === '');
+        const head = f.local('rev-parse', 'HEAD');
+        const squash = f.local('commit-tree', f.local('rev-parse', f.original + '^{tree}'), '-p', head, '-m', 'Review squash handoff');
+        f.local('branch', 'squash-demo', squash);
+        await page.getByText('JetGit Log', { exact: true }).first().click();
+        await files.getByRole('button', { name: 'Back to Log' }).click();
+        await view.locator('.toolbar [title="Refresh"]').click();
+        await view.locator('.toolbar option[value="squash-demo"]').waitFor({ state: 'attached' });
+        await view.locator('.toolbar [title="Merge a branch into the current branch"]').click();
+        await view.locator('.dialog select.grow').selectOption('squash-demo');
+        await view.locator('.dialog select:not(.grow)').selectOption('squash');
+        await view.locator('.dialog').getByRole('button', { name: 'Merge', exact: true }).click();
+        await commit.locator('#msg').waitFor();
+        await waitFor('squash message in Commit', async () => (await commit.locator('#msg').inputValue()).includes('Review squash handoff'));
+        assert.equal(f.local('rev-parse', 'HEAD'), head);
+        console.log('Verified panel navigation and squash handoff from Log to Commit.');
         console.log('Verified dedicated Commit view, inline diff, partial inclusion, confirmed rollback, file exclusion and commit.');
         console.log('Verified inline file comparison, filtering, repeated previews and identical trees.');
         console.log('Verified two-branch selection, both commit ranges, and committed file diff.');

@@ -90,12 +90,9 @@
   // ---------- skeleton ----------
   const app = document.getElementById('app');
   const el = {};
-  el.tabLog = h('div', { class: 'tab', onclick: () => setTab('log') }, 'Log');
-  el.tabCommit = h('div', { class: 'tab', onclick: () => SIDE ? setTab('commit') : post({ type: 'openCommitView' }) }, 'Commit', h('span', { class: 'count hidden' }));
   el.repoSel = h('select', { class: 'hidden', onchange: (e) => post({ type: 'selectRepo', index: +e.target.value }) });
   el.pullBtn = h('button', { class: 'icon-btn sync', title: 'Pull', onclick: () => post({ type: 'toolbar', action: 'pull' }) }, '⇣ Pull');
   el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: S && S.sync && S.sync.canShare ? 'share' : 'push' }) }, '⇡ Push');
-  el.tabs = h('div', { class: 'tabs' }, el.tabLog, el.tabCommit, h('div', { class: 'spacer' }), el.pullBtn, el.pushBtn, el.repoSel);
   el.search = h('input', { type: 'text', placeholder: 'Text or hash', oninput: debounce(() => post({ type: 'setFilter', filter: { search: el.search.value } }), 350) });
   el.branchSel = h('select', { title: 'Branch', onchange: (e) => filterBranch(e.target.value || null) });
   el.userSel = h('select', { title: 'User', onchange: (e) => post({ type: 'setFilter', filter: { author: e.target.value } }) });
@@ -169,10 +166,17 @@
     el.commitForm.prepend(h('label', {}, el.reviewAmend, ' Amend last commit'));
     el.commitTab.replaceChildren(h('section', { class: 'review-sidebar' }, el.changes, el.commitForm), review.pane);
     el.reviewBranch = h('strong');
-    el.tabs.replaceChildren(el.reviewBranch, h('div', { class: 'spacer' }), el.repoSel,
-      h('button', { onclick: () => post({ type: 'refresh' }) }, 'Refresh'));
+    app.append(h('div', { class: 'tabs' }, el.reviewBranch, h('div', { class: 'spacer' }), el.repoSel,
+      h('button', { onclick: () => post({ type: 'refresh' }) }, 'Refresh')), el.commitTab);
+  } else if (SIDE) {
+    el.tabLog = h('div', { class: 'tab', onclick: () => setTab('log') }, 'Log');
+    el.tabCommit = h('div', { class: 'tab', onclick: () => setTab('commit') }, 'Commit', h('span', { class: 'count hidden' }));
+    app.append(h('div', { class: 'tabs' }, el.tabLog, el.tabCommit, h('div', { class: 'spacer' }),
+      el.pullBtn, el.pushBtn, el.repoSel), el.logTab, el.commitTab);
+  } else {
+    el.toolbar.append(el.pullBtn, el.pushBtn, el.repoSel);
+    app.append(el.logTab);
   }
-  app.append(el.tabs, el.logTab, el.commitTab);
   // close the branch drawer when clicking outside it
   el.main.addEventListener('mousedown', (e) => { if (ui.showBranches && overlay() && !el.branches.contains(e.target)) { ui.showBranches = false; layout(); } });
   el.msg.value = ui.message;
@@ -238,10 +242,13 @@
     return sp;
   }
   function setTab(t) {
-    if (REVIEW) t = 'commit';
+    // Only the sidebar has tabs. Ignore saved tab state from older panel layouts.
+    if (!SIDE) t = REVIEW ? 'commit' : 'log';
     ui.tab = t; save();
-    el.tabLog.classList.toggle('active', t === 'log');
-    el.tabCommit.classList.toggle('active', t === 'commit');
+    if (SIDE) {
+      el.tabLog.classList.toggle('active', t === 'log');
+      el.tabCommit.classList.toggle('active', t === 'commit');
+    }
     if (t === 'commit') requestAnimationFrame(fitMsg);   // textarea had no height while the tab was hidden
     el.logTab.classList.toggle('hidden', t !== 'log');
     el.commitTab.classList.toggle('hidden', t !== 'commit');
@@ -266,7 +273,6 @@
       case 'setMessage': if (m.force || !el.msg.value.trim()) { if (REVIEW && m.force && m.message === '') ui.amend = false; el.msg.value = m.message; ui.message = m.message; save(); updateCommitButtons(); fitMsg(); } break;
       case 'syncing': syncProgress = m.progress; if (!REVIEW && S && S.filter) renderToolbar(); else renderSync(); break;
       case 'generating': el.gen.disabled = m.on; el.gen.classList.toggle('busy', m.on); if (m.on) el.gen.title = 'Generating…'; else updateCommitButtons(); break;
-      case 'showCommitTab': setTab('commit'); break;
       case 'showLogTab': closeBranchFiles(); setTab('log'); break;
       case 'modal': if (m.kind === 'conflicts') showConflicts(); else showModal(m); break;
       case 'error': toast(m.message); break;
@@ -298,7 +304,8 @@
       renderRepos(); review.render(S); updateCommitButtons(); renderConflicts();
       return;
     }
-    renderComparison(); renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows(); renderChanges();
+    renderComparison(); renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows();
+    if (SIDE) renderChanges();
     // keep selection valid
     const have = new Set(S.commits.map(c => c.hash));
     selected = selected.filter(x => have.has(x));
@@ -439,9 +446,11 @@
     el.pullBtn.title = sy.behind ? `Pull ${sy.behind} incoming commit${sy.behind === 1 ? '' : 's'} from ${S.upstream}` : 'Pull';
     el.pullBtn.disabled = !sy.hasUpstream;
     renderSync();
-    const n = S.status.length;
-    const cnt = el.tabCommit.querySelector('.count');
-    cnt.textContent = n; cnt.classList.toggle('hidden', !n);
+    if (SIDE) {
+      const n = S.status.length;
+      const cnt = el.tabCommit.querySelector('.count');
+      cnt.textContent = n; cnt.classList.toggle('hidden', !n);
+    }
   }
 
   function renderSync() {

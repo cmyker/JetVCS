@@ -1,6 +1,6 @@
 # JetGit
 
-JetGit is a Git tool window for VS Code. Open it with **JetGit: Open Log** from the Command Palette.
+JetGit is a Git tool window for VS Code. Use **JetGit Log** for branches and history and **JetGit Commit** for local changes. Open either panel from the bottom bar or run **JetGit: Open Log** or **JetGit: Open Commit** from the Command Palette.
 
 ## Review and commit local changes
 
@@ -20,7 +20,7 @@ In **Log**, click the first branch, then hold **⌘** on macOS or **Ctrl** on Wi
 
 ## Included tools
 
-- **Log tab**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.
+- **JetGit Log**: commit graph, branch tree (local / remote / tags), commit details + changed files (click = diff), search by text or hash, filter by branch / user.
 - **Commit context menu**: Copy Revision, Create Patch, Cherry-Pick, Checkout Revision, Show Repository at Revision, Compare with Local, Self-Review with AI, Reset (soft/mixed/hard/keep), Revert, Undo Commit, Edit Message (F2), Fixup, Squash Into, Drop, Squash Commits, Interactive Rebase, Push All up to Here, New Branch, New Tag, Go to Child/Parent (←/→).
 - **Branch context menu**: Checkout, New Branch from, Merge into current, Rebase onto, Pull, Push, Force Push (with lease), Rename, Delete.
 - **Sidebar Commit tab**: VS Code-style *Merge Changes / Staged Changes / Changes* sections with hover actions (stage `+`, unstage `−`, discard `↩`, open file), partially staged files shown in both; committing with nothing staged offers to stage all (`cmykerJetGit.smartCommit`); Commit / Commit and Push / Amend, **✨ Generate** commit message (VS Code Language Model API, e.g. Copilot; falls back to a heuristic).

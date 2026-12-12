@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Separate JetGit Log and JetGit Commit in the bottom panel. Move Pull, Push and repository selection to the Log toolbar. Keep the tab switcher in the sidebar.
+
 ## 0.5.0
 
 - Add a dedicated JetGit Commit panel for reviewing local diffs, including or excluding files and text hunks, rolling back unstaged edits, and committing staged changes.
