@@ -10,6 +10,23 @@ const { chromium } = require('playwright-core');
 const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } = require('@vscode/test-electron');
 const { fixture } = require('./fixture');
 
+function runnerFlags(platform, env) {
+    // Match @vscode/test-electron for unpacked Electron on GitHub's temporary
+    // Ubuntu VMs. Keep local editors and self-hosted runners at their defaults.
+    return platform === 'linux' && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
+        ? ['--no-sandbox', '--disable-gpu-sandbox'] : [];
+}
+
+function readDebugPort(child, file) {
+    if (child.signalCode || child.exitCode !== null) {
+        throw new Error('VS Code stopped before opening its debugging port (' +
+            (child.signalCode || 'exit code ' + child.exitCode) + ').');
+    }
+    if (!fs.existsSync(file)) return;
+    const port = Number(fs.readFileSync(file, 'utf8').split(/\r?\n/)[0]);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+}
+
 async function waitFor(description, check) {
     const until = Date.now() + 45000;
     do {
@@ -42,11 +59,21 @@ async function main() {
         const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable, { reuseMachineInstall: true });
         const vsix = path.resolve(__dirname, '../jetvcs.vsix');
         execFileSync(cli, [...cliArgs, ...profile, '--install-extension', vsix], { stdio: 'inherit', shell: process.platform === 'win32' });
-        child = spawn(executable, [...profile, '--new-window', '--remote-debugging-port=0', '--disable-workspace-trust',
-            '--skip-welcome', '--skip-release-notes', '--disable-updates', f.root], { stdio: 'ignore' });
+        child = spawn(executable, [...runnerFlags(process.platform, process.env), ...profile,
+            '--new-window', '--remote-debugging-port=0', '--disable-workspace-trust',
+            '--skip-welcome', '--skip-release-notes', '--disable-updates', f.root], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let startupLog = '';
+        child.stderr.on('data', data => { startupLog = (startupLog + data).slice(-2000); });
+        let startupError;
+        child.once('error', error => { startupError = error; });
         const portFile = path.join(userData, 'DevToolsActivePort');
-        await waitFor('VS Code debugging port', () => fs.existsSync(portFile));
-        const [port] = fs.readFileSync(portFile, 'utf8').split(/\r?\n/);
+        const port = await waitFor('VS Code debugging port', () => {
+            if (startupError) throw startupError;
+            return readDebugPort(child, portFile);
+        }).catch(error => {
+            if (startupLog) console.error(startupLog);
+            throw error;
+        });
         browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
         page = await waitFor('VS Code workbench', () => browser.contexts()[0].pages().find(p => p.url().includes('workbench.html')));
         page.setDefaultTimeout(20000);
@@ -614,7 +641,7 @@ async function main() {
         throw error;
     } finally {
         if (browser) await browser.close();
-        if (child && child.exitCode === null) {
+        if (child?.pid && child.exitCode === null && !child.signalCode) {
             const exited = new Promise(resolve => child.once('close', resolve));
             child.kill();
             await Promise.race([exited, delay(5000)]);
@@ -623,4 +650,6 @@ async function main() {
     }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+
+module.exports = { runnerFlags, readDebugPort };

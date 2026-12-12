@@ -24,7 +24,9 @@ Open **Stash** in **JetVCS Commit** to use the built-in VS Code Git extension. C
 
 ## Find commits and branches
 
-In **JetVCS Log**, use **Match Case** or **Use Regular Expression** to refine a message search. Regular expressions use Git’s extended syntax. **Filter by Date or Path** accepts inclusive local commit dates and a literal file or folder path relative to the repository root. **Clear Log Filters** keeps the branch, comparison, or file history you were viewing.
+In **JetVCS Log**, use **Match Case** or **Use Regular Expression** to refine a message search. Regular expressions use Git’s extended syntax.
+
+Use **Filter by Date or Path** to enter a file or folder path relative to the repository root. **From** and **Through** include both full days in your local time zone. Leave either date empty to keep that end of the range open. **Clear Log Filters** keeps the branch, comparison, or file history you were viewing.
 
 Hover over a branch and click its star to pin it above the other branches in its group. Favorites are saved per repository in the current workspace. Use **Shift+F10** on a focused branch to open its menu, then use the arrow keys and **Enter** to choose an action.
 
