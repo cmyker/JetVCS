@@ -223,7 +223,7 @@ async function main() {
         await page.getByText('JetGit Commit', { exact: true }).first().waitFor();
         assert.equal(await commit.locator('.tab, #log').count(), 0);
         const preview = commit.getByRole('region', { name: 'Change preview' });
-        await commit.locator('[data-key="work:tracked"]').click();
+        await commit.locator('[data-key="file:tracked"]').click();
         await preview.locator('pre').filter({ hasText: '+unstaged' }).waitFor();
         const openDiff = async key => {
             await commit.locator(`[data-key="${key}"]`).click({ button: 'right' });
@@ -231,22 +231,31 @@ async function main() {
         };
         const diffLine = (side, text) => editor.locator('.' + side + ' .view-line').filter({ hasText: text }).first();
         const unchanged = f.editorState();
-        // Right-click the other row of a partially staged file without first selecting it.
-        await openDiff('index:tracked');
+        const box = name => commit.getByRole('checkbox', { name, exact: true });
+        const isMixed = name => box(name).evaluate(input => input.indeterminate);
+        assert.equal(await commit.locator('[data-key="file:tracked"]').count(), 1);
+        assert.equal(await commit.getByText('Included in commit', { exact: false }).count(), 0);
+        assert.ok(await isMixed('Changes'));
+        assert.ok(await isMixed('tracked'));
+        assert.equal(await box('Unversioned Files').isChecked(), false);
+        await preview.getByRole('button', { name: 'Staged', exact: true }).click();
+        await preview.locator('pre').filter({ hasText: '-original' }).waitFor();
+        await openDiff('file:tracked');
         await page.getByText('tracked (staged)', { exact: true }).first().waitFor();
         await diffLine('original', /^original$/).waitFor();
         await diffLine('modified', /^staged$/).waitFor();
         assert.equal(await diffLine('modified', /^unstaged$/).count(), 0);
-        await openDiff('work:tracked');
+        await preview.getByRole('button', { name: 'Remaining', exact: true }).click();
+        await openDiff('file:tracked');
         await diffLine('original', /^staged$/).waitFor();
         await diffLine('modified', /^unstaged$/).waitFor();
         await preview.locator('pre').filter({ hasText: '+unstaged' }).waitFor();
         assert.deepEqual(f.editorState(), unchanged);
-        await preview.getByRole('button', { name: 'Include change', exact: true }).click();
+        await preview.getByRole('checkbox', { name: 'Include change 1', exact: true }).click();
         await waitFor('included hunk', () => f.local('show', ':tracked') === 'staged\nunstaged');
         fs.appendFileSync(path.join(f.root, 'tracked'), 'roll this back\n');
         await commit.getByRole('button', { name: 'Refresh', exact: true }).click();
-        await commit.locator('[data-key="work:tracked"]').click();
+        await commit.locator('[data-key="file:tracked"]').click();
         await preview.locator('pre').filter({ hasText: '+roll this back' }).waitFor();
         await preview.getByRole('button', { name: 'Open in Diff Editor', exact: true }).click();
         await diffLine('original', /^unstaged$/).waitFor();
@@ -255,9 +264,11 @@ async function main() {
         await page.getByRole('button', { name: 'Roll Back', exact: true }).click();
         await waitFor('confirmed working-tree hunk rollback', () => fs.readFileSync(path.join(f.root, 'tracked'), 'utf8') === 'staged\nunstaged\n');
         assert.equal(f.local('show', ':tracked'), 'staged\nunstaged');
-        await commit.getByRole('checkbox', { name: 'Exclude docs/guide/topic-note', exact: true }).click();
-        await commit.getByRole('checkbox', { name: 'Include docs/guide/topic-note', exact: true }).waitFor();
-        await openDiff('work:docs/guide/topic-note');
+        await waitFor('fully checked tracked group', () => box('Changes').isChecked());
+        await box('docs/guide/topic-note').click();
+        await waitFor('unstaged new file', () => !f.local('ls-files', 'docs/guide/topic-note'));
+        await commit.getByRole('button', { name: 'Unversioned Files', exact: true }).click();
+        await openDiff('new:docs/guide/topic-note');
         await diffLine('modified', /On.the.topic.branch/).waitFor();
         assert.equal(await editor.locator('.original .view-line').first().innerText().then(s => s.trim()), '');
         await commit.locator('#msg').fill('Review from dedicated Commit view');
@@ -267,7 +278,7 @@ async function main() {
         assert.equal(f.local('ls-tree', '--name-only', 'HEAD', 'docs/guide/topic-note'), '');
         fs.appendFileSync(path.join(f.root, 'tracked'), 'another edit\n');
         await commit.getByRole('button', { name: 'Refresh', exact: true }).click();
-        await commit.locator('[data-key="work:tracked"]').click();
+        await commit.locator('[data-key="file:tracked"]').click();
         await preview.locator('pre').filter({ hasText: '+another edit' }).waitFor();
         await preview.getByRole('button', { name: 'Roll Back File…' }).click();
         await page.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -278,8 +289,9 @@ async function main() {
         const bare = path.join(f.dir, 'review-remote.git');
         f.local('init', '--bare', bare);
         f.local('remote', 'set-url', 'team', bare);
-        await commit.getByRole('checkbox', { name: 'Include docs/guide/topic-note', exact: true }).click();
-        await commit.getByRole('checkbox', { name: 'Exclude docs/guide/topic-note', exact: true }).waitFor();
+        await box('docs/guide/topic-note').click();
+        await waitFor('include one new file', () => isMixed('Unversioned Files'));
+        assert.equal(await box('docs/guide/topic-note').isChecked(), true);
         await commit.locator('#msg').fill('Publish reviewed note');
         await commit.getByRole('button', { name: 'Commit and Push…' }).click();
         await waitFor('push to disposable remote', () => f.local('ls-remote', 'team', 'refs/heads/feature').startsWith(f.local('rev-parse', 'HEAD')));
@@ -290,8 +302,30 @@ async function main() {
         await commit.locator('#commitForm button.main').click();
         await waitFor('amended commit', () => f.local('log', '-1', '--format=%s') === 'Amended reviewed note');
         assert.equal(f.local('rev-parse', 'HEAD^'), parent);
-        // A squash from Log should open the dedicated panel with Git's suggested message.
         await waitFor('cleared amend message', async () => await commit.locator('#msg').inputValue() === '');
+        for (const name of ['tracked', 'docs/guide/topic-note'])
+            fs.appendFileSync(path.join(f.root, name), 'bulk selection\n');
+        await commit.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await box('tracked').waitFor();
+        await commit.getByRole('button', { name: 'Changes', exact: true }).click();
+        await box('Changes').click();
+        await waitFor('select collapsed Changes', () => box('Changes').isChecked());
+        assert.equal(f.local('diff', '--cached', '--name-only'), 'docs/guide/topic-note\ntracked');
+        assert.equal(f.local('ls-files', 'untracked'), '');
+        await box('Unversioned Files').click();
+        await waitFor('select new files independently', () => box('Unversioned Files').isChecked());
+        assert.equal(f.local('ls-files', 'untracked'), 'untracked');
+        await box('Changes').click();
+        await waitFor('clear Changes', async () => !(await box('Changes').isChecked()));
+        assert.equal(f.local('diff', '--cached', '--name-only'), 'untracked');
+        await box('Unversioned Files').click();
+        await waitFor('clear new files', async () => !(await box('Unversioned Files').isChecked()));
+        assert.equal(f.local('diff', '--cached', '--name-only'), '');
+        assert.match(fs.readFileSync(path.join(f.root, 'tracked'), 'utf8'), /bulk selection/);
+        await commit.getByRole('button', { name: 'Changes', exact: true }).click();
+        f.local('restore', '--worktree', '--', 'tracked', 'docs/guide/topic-note');
+        console.log('Verified independent group checkboxes, collapsed selection and partial inclusion.');
+        // A squash from Log should open the dedicated panel with Git's suggested message.
         const head = f.local('rev-parse', 'HEAD');
         const squash = f.local('commit-tree', f.local('rev-parse', f.original + '^{tree}'), '-p', head, '-m', 'Review squash handoff');
         f.local('branch', 'squash-demo', squash);

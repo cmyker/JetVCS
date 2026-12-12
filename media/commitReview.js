@@ -9,7 +9,9 @@ function createCommitReview({ h, post, menu, changes }) {
   const pane = h('section', { class: 'review-pane', 'aria-label': 'Change preview' },
     h('header', {}, title, subtitle, progress, actions), body);
   let selected, root, request = 0, signature, pending = false;
-  const collapsed = new Set();
+  const collapsed = new Set(['Unversioned Files']);
+  // Adding a new file to the index must not move it under the other group checkbox.
+  let newFiles = new Set();
 
   function setBusy(busy) {
     pending = busy;
@@ -35,6 +37,9 @@ function createCommitReview({ h, post, menu, changes }) {
     const items = entry.conflicted
       ? [{ label: 'Resolve Conflict…', run: () => post({ type: 'resolve', root: repo, action: 'merge', paths: [entry.path] }) }]
       : [{ label: 'Open Changes in Diff Editor', run: () => openDiff(row, repo) }];
+    if (entry.changed && entry.staged)
+      items.push({ label: row.staged ? 'Open Remaining Changes in Diff Editor' : 'Open Staged Changes in Diff Editor',
+        run: () => openDiff({ entry, staged: !row.staged }, repo) });
     if (entry.work !== 'D' && entry.index !== 'D')
       items.push({ label: 'Open File', run: () => post({ type: 'openConflict', root: repo, path: entry.path }) });
     menu(event, items);
@@ -58,6 +63,14 @@ function createCommitReview({ h, post, menu, changes }) {
       actions.append(h('button', { onclick: () => post({ type: 'resolve', root, action: 'merge', paths: [entry.path] }) }, 'Resolve Conflict…'));
       return;
     }
+    if (entry.changed && entry.staged) {
+      for (const [label, included] of [['Remaining', false], ['Staged', true]]) {
+        actions.append(h('button', { 'aria-pressed': String(staged === included), onclick: () => {
+          selected.staged = included;
+          preview(true);
+        } }, label));
+      }
+    }
     actions.append(h('button', { onclick: () => openDiff(selected, root) }, 'Open in Diff Editor'));
     if (!staged && !entry.untracked)
       actions.append(h('button', { title: 'Restore the working file from the Git index', onclick: () => action('rollback') }, 'Roll Back File…'));
@@ -71,38 +84,57 @@ function createCommitReview({ h, post, menu, changes }) {
     preview(true);
   }
 
+  function inclusionBox(entries, label) {
+    const checked = entries.every(e => e.staged && !e.changed);
+    const mixed = !checked && entries.some(e => e.staged);
+    const box = h('input', { type: 'checkbox', checked, 'aria-label': label,
+      title: (checked ? 'Exclude ' : 'Include ') + label, onclick: event => {
+        event.preventDefault();
+        if (pending) return;
+        setBusy(true);
+        post({ type: 'reviewAction', root, action: 'inclusion', entries, include: !checked });
+      } });
+    box.indeterminate = mixed;
+    return box;
+  }
+
   function render(state) {
     const nextRoot = state.repos?.[state.repo]?.root;
     const prev = nextRoot === root ? selected : undefined;
+    if (nextRoot !== root) newFiles.clear();
     root = nextRoot;
-    const groups = [
-      ['Changes', state.status.filter(e => !e.conflicted && !e.untracked && e.changed), false],
-      ['Included in commit', state.status.filter(e => !e.conflicted && e.staged), true],
-      ['Unversioned files', state.status.filter(e => e.untracked), false],
-      ['Merge conflicts', state.status.filter(e => e.conflicted), false]
-    ];
+    const tracked = [], unversioned = [], conflicts = [];
+    for (const entry of state.status) {
+      if (entry.conflicted) conflicts.push(entry);
+      else if (entry.untracked || (entry.index === 'A' && newFiles.has(entry.path))) unversioned.push(entry);
+      else tracked.push(entry);
+    }
+    newFiles = new Set(unversioned.map(e => e.path));
+    unversioned.sort((a, b) => a.path.localeCompare(b.path));
     const rows = [];
     const elements = [];
-    for (const [label, entries, staged] of groups) {
+    for (const [label, entries] of [['Changes', tracked], ['Unversioned Files', unversioned], ['Merge Conflicts', conflicts]]) {
       if (!entries.length) continue;
       const closed = collapsed.has(label);
-      elements.push(h('button', { class: 'review-group', 'aria-expanded': String(!closed), onclick: () => {
+      const toggle = () => {
         if (closed) collapsed.delete(label); else collapsed.add(label);
         render(state);
-      } }, (closed ? '▸ ' : '▾ ') + label + ' (' + entries.length + ')'));
+      };
+      const count = entries.length + (entries.length === 1 ? ' file' : ' files');
+      elements.push(h('div', { class: 'review-group' },
+        h('button', { 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggle }, closed ? '▸' : '▾'),
+        entries === conflicts ? null : inclusionBox(entries, label),
+        h('button', { class: 'review-label', onclick: toggle }, label, h('span', { class: 'dim' }, ' ' + count))));
       for (const entry of entries) {
-        const row = { entry, staged, key: (staged ? 'index:' : 'work:') + entry.path };
+        const key = (entry.untracked ? 'new:' : 'file:') + entry.path;
+        const staged = entry.staged && (!entry.changed || (prev?.key === key && prev.entry.changed && prev.staged));
+        const row = { entry, staged, key };
         rows.push(row);
         if (closed) continue;
-        const checkbox = h('input', { type: 'checkbox', checked: staged, disabled: entry.conflicted,
-          'aria-label': (staged ? 'Exclude ' : 'Include ') + entry.path, onclick: event => {
-            event.preventDefault();
-            choose(row);
-            action(staged ? 'exclude' : 'include');
-          } });
-        const name = h('button', { class: 'review-name', 'data-key': row.key, title: entry.path,
+        const checkbox = entry.conflicted ? null : inclusionBox([entry], entry.path);
+        const name = h('button', { class: 'review-name', 'data-key': key, title: entry.path,
           onclick: () => choose(row) }, entry.path);
-        const status = staged ? entry.index : entry.work;
+        const status = entry.staged ? entry.index : entry.work;
         elements.push(h('div', { class: 'review-row', oncontextmenu: event => fileMenu(event, row) }, checkbox, name, h('span', { class: 'st-' + status }, status)));
       }
     }
@@ -112,7 +144,7 @@ function createCommitReview({ h, post, menu, changes }) {
       for (const button of changes.querySelectorAll('.review-name'))
         button.setAttribute('aria-pressed', String(button.dataset.key === selected.key));
     }
-    preview(!selected || prev?.key !== selected.key);
+    preview(!selected || prev?.key !== selected.key || prev?.staged !== selected.staged);
   }
 
   function receive(message) {
@@ -130,8 +162,12 @@ function createCommitReview({ h, post, menu, changes }) {
       const controls = h('div', { class: 'review-hunk' }, h('code', {}, range));
       if (partial) {
         const staged = selected.staged;
-        controls.append(h('button', { onclick: () => action(staged ? 'exclude' : 'include', index, token) },
-          staged ? 'Exclude change' : 'Include change'));
+        controls.prepend(h('input', { type: 'checkbox', checked: staged,
+          'aria-label': 'Include change ' + (index + 1), title: staged ? 'Exclude change' : 'Include change',
+          onclick: event => {
+            event.preventDefault();
+            action(staged ? 'exclude' : 'include', index, token);
+          } }));
         if (!staged) controls.append(h('button', { onclick: () => action('rollback', index, token) }, 'Roll back change…'));
       }
       const code = h('pre');

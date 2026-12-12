@@ -4,9 +4,13 @@ JetGit is a Git tool window for VS Code. Use **JetGit Log** for branches and his
 
 ## Review and commit local changes
 
-Open **JetGit Commit** in the bottom panel or run **JetGit: Open Commit**. Select a file to see its unified diff beside the file list. Check a file to stage it, or use **Include change** on a text hunk. **Included in commit** shows the Git index, including edits staged elsewhere. Uncheck an included file or use **Exclude change** to keep those edits for later.
+Open **JetGit Commit** in the bottom panel or run **JetGit: Open Commit**. Check **Changes** to include all tracked edits. **Unversioned Files** has a separate checkbox for new files. Each group works when collapsed. Click its arrow to show or hide individual files.
 
-**Roll Back File…** and **Roll back change…** restore unstaged tracked edits from the index after confirmation. Right-click a file and choose **Open Changes in Diff Editor** for a full-size VS Code diff. **Changes** compares the index with the working file. **Included in commit** compares HEAD with the index. **Open File** opens the working copy directly. Enter a message and choose **Commit** or **Commit and Push…**. Select **Amend last commit** to amend. File previews and commits use saved changes.
+Checkboxes stage or unstage changes in Git immediately. A dash means some changes are included. Click a mixed checkbox to include the rest, then click again to clear the selection. Clearing a checkbox leaves the working files intact. Commit uses the Git index, including edits staged elsewhere.
+
+Select a file for an inline preview. A partially staged file appears once. Switch between **Remaining** and **Staged** to review each part. Check or uncheck individual text changes in the preview. **Roll Back File…** and **Roll back change…** restore unstaged tracked edits from the index after confirmation.
+
+Right-click a file and choose **Open Changes in Diff Editor** for a full-size VS Code diff. **Open File** opens the working copy directly. Enter a message and choose **Commit** or **Commit and Push…**. Select **Amend last commit** to amend. File previews and commits use saved changes.
 
 ## Update a local branch while you work
 

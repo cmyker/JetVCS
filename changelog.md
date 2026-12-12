@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Select or clear all tracked changes and unversioned files independently, even when either group is collapsed.
+- Keep checked files in the list and show each partially staged file once. Review staged and remaining edits and toggle individual text changes with checkboxes.
+
 ## 0.5.2
 
 - Right-click a file in JetGit Commit to open its changes in the VS Code diff editor. Single-click still shows the inline preview.
