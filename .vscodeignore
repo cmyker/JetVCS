@@ -7,6 +7,8 @@ node_modules/**
 .vscode-test/**
 .vscode/**
 test/**
+design/**
+readme.md
 .gitignore
 .vscodeignore
 package-lock.json

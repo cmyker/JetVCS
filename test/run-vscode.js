@@ -570,7 +570,7 @@ async function main() {
         await logDialog.getByRole('button', { name: 'Close', exact: true }).click();
         await scmRow.hover();
         await scmRow.locator('.action-label[aria-label="JetVCS: Open Merge Editor"]').click();
-        await page.locator('.tabs-container .tab').filter({ hasText: 'Merge: conflict.txt' }).first().waitFor();
+        await page.locator('.tabs-container .tab').filter({ hasText: 'JetVCS Merge: conflict.txt' }).first().waitFor();
         console.log('Verified SCM conflict list and direct per-file merge action.');
         const mergeEditor = await waitFor('Merge Editor', async () => {
             for (const frame of page.frames()) if (await frame.locator('#merge .m-foot').count()) return frame;

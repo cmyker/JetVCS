@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="384" viewBox="0 0 960 192">
+  <title>JetVCS for Visual Studio Code</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".2">
+      <stop stop-color="#0C1327"/><stop offset="1" stop-color="#172647"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#AEC4FF" opacity=".22"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="192" fill="url(#bg)"/>
+  <rect x="480" width="480" height="192" fill="url(#grid)"/>
+  <image x="36" y="36" width="120" height="120" xlink:href="jetvcs.svg"/>
+  <text x="184" y="105" font-family="Avenir Next, sans-serif" font-weight="700" font-size="68" letter-spacing="-2.6" fill="#FFFFFF">Jet<tspan fill="#61EACF">VCS</tspan></text>
+  <text x="187" y="137" font-family="Helvetica Neue, sans-serif" font-size="21" fill="#BECBE7">Git tools for Visual Studio Code</text>
+  <g stroke-width="4" fill="none">
+    <path d="M552 96H960" stroke="#49D4F8"/>
+    <path d="M620 96C664 96 658 40 702 40H960" stroke="#9E90FF"/>
+    <path d="M692 96C736 96 730 152 774 152H810C854 152 848 96 892 96" stroke="#60ECCD"/>
+  </g>
+  <g fill="#13203C" stroke-width="4">
+    <g stroke="#9E90FF"><circle cx="732" cy="40" r="8"/><circle cx="892" cy="40" r="8"/></g>
+    <circle cx="792" cy="152" r="8" stroke="#60ECCD"/>
+    <g stroke="#49D4F8"><circle cx="552" cy="96" r="7"/><circle cx="620" cy="96" r="8"/><circle cx="692" cy="96" r="8"/><circle cx="792" cy="96" r="8"/></g>
+    <circle cx="892" cy="96" r="10" stroke="#FFFFFF"/>
+  </g>
+</svg>

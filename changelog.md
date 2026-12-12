@@ -1,4 +1,9 @@
-# Changelog
+# JetVCS changelog
+
+## 0.8.1
+
+- Updated the JetVCS icon, Activity Bar, panel names, merge editor, progress messages and documentation.
+- Restored working-file actions in diff tabs opened by earlier versions.
 
 ## 0.8.0
 
@@ -21,16 +26,16 @@
 
 ## 0.5.2
 
-- Right-click a file in JetGit Commit to open its changes in the VS Code diff editor. Single-click still shows the inline preview.
+- Right-click a file in Commit to open its changes in the VS Code diff editor. Single-click still shows the inline preview.
 - Keep staged and unstaged comparisons distinct when reopening a diff after staging changes.
 
 ## 0.5.1
 
-- Separate JetGit Log and JetGit Commit in the bottom panel. Move Pull, Push and repository selection to the Log toolbar. Keep the tab switcher in the sidebar.
+- Separate Log and Commit in the bottom panel. Move Pull, Push and repository selection to the Log toolbar. Keep the tab switcher in the sidebar.
 
 ## 0.5.0
 
-- Add a dedicated JetGit Commit panel for reviewing local diffs, including or excluding files and text hunks, rolling back unstaged edits, and committing staged changes.
+- Add a dedicated Commit panel for reviewing local diffs, including or excluding files and text hunks, rolling back unstaged edits, and committing staged changes.
 
 ## 0.4.4
 
@@ -42,7 +47,7 @@
 
 ## 0.4.2
 
-- Browse and filter changed files inside the JetGit panel when comparing branches. The list stays open as you preview each diff in the editor.
+- Browse and filter changed files inside the Log panel when comparing branches. The list stays open as you preview each diff in the editor.
 
 ## 0.4.1
 
@@ -60,15 +65,15 @@
 
 - Rename the inactive branch action to **Update** and show the tracked and selected branch names in its tooltip.
 
-## 0.3.0 — JetGit
+## 0.3.0
 
 - Update inactive local branches from their configured upstream through the Log branch menu.
-- Introduce the independent `cmyker.jetgit` extension identity and development tooling.
+- Introduce a separate extension ID and development tooling.
 
 ## 0.2.11
 
 - Commit tab: clicking (or right-clicking) a file in Changes / Staged Changes / Merge Changes now marks it as selected, and the selection stays after the list refreshes.
-- Badge: the changed-file count on the Jet Git icon updates while the view is hidden (only `git status` runs then, not the whole log), and is shown right away when the view opens again.
+- Badge: the changed-file count on the extension icon updates while the view is hidden (only `git status` runs then, not the whole log), and is shown right away when the view opens again.
 
 ## 0.2.10
 
@@ -84,7 +89,7 @@
 
 ## 0.2.8
 
-- New: **Reveal in Finder** in the editor context menu (Jet Git submenu) opens the current file in Finder / File Explorer.
+- New: **Reveal in Finder** in the editor context menu (extension submenu) opens the current file in Finder / File Explorer.
 - Details: the details pane can be dragged wider (it always leaves the log at least ~320px instead of being capped at half the view).
 - Changes: file names keep their full width (up to 75% of the row) instead of being truncated before the folder path.
 
@@ -96,18 +101,18 @@
 - Log: the graph squeezes its lanes (max ~120px) instead of taking the subject's space; `origin/x` next to local `x` (and `origin/HEAD`) fold into one badge; at most 2 badges per row and they shrink before the subject; compact dates (`Today 17:13`, `09/10 18:59`); the Author column gives way first, then hides when the log is narrow.
 - Details: one compact meta line (hash · author · date, click the hash to copy it); long commit messages are folded with **Show more**, so the changed files stay in view.
 - Commit tab: the message box and Commit button are always on top of the change list (also in a wide panel) and grow with the message instead of filling the height.
-- New: **Push rejected** (remote has new commits) offers Merge or Rebase, then pushes again (your `jetGit.pullStrategy` is offered first), like JetBrains.
+- New: **Push rejected** (remote has new commits) offers Merge or Rebase, then pushes again (your `cmykerJetVCS.pullStrategy` is offered first), like JetBrains.
 - Toolbar: removed the duplicate Pull / Push buttons (they stay in the tab bar on every tab).
 
 ## 0.2.6
 
 - New: colored **file type chips** (TS, JS, PY, CSS, `{}`…) next to every file in Changes / Staged Changes and in commit details, so languages are easy to tell apart.
-- New: the Jet Git icon (activity bar and panel tab) shows a **badge with the number of changed files** (Changes + Staged); the tooltip splits the two.
+- New: the extension icon (activity bar and panel tab) shows a **badge with the number of changed files** (Changes + Staged); the tooltip splits the two.
 - Perf: committing large change sets is much faster — the "anything staged?" check uses `git diff --cached --quiet` instead of a full numstat, stage / unstage / discard of many files pass paths via stdin (no huge command lines), overlapping refreshes are coalesced, the author list (`shortlog --all`) is cached, and the Changes list renders the first 300 files per section with a "Show more" button.
 
 ## 0.2.5
 
-- New: **Share Project on GitHub** (like JetBrains). When the repository has no remote, Push becomes **Share**: pick the owner (you or an organization), repository name, **Private / Public**, remote name and description; JetVS creates the GitHub repository, adds the remote, offers an initial commit if there is none, and pushes with upstream. Also available from the command palette, the commit balloon, and the "No Git repository" screen (runs `git init` first).
+- New: **Share Project on GitHub**. When the repository has no remote, Push becomes **Share**: pick the owner (you or an organization), repository name, **Private / Public**, remote name and description; JetVS creates the GitHub repository, adds the remote, offers an initial commit if there is none, and pushes with upstream. Also available from the command palette, the commit balloon, and the "No Git repository" screen (runs `git init` first).
 
 ## 0.2.4
 
@@ -120,22 +125,22 @@
 
 ## 0.2.2
 
-- **Open File** button in the editor title of Jet Git diff / revision editors: opens the working file at the line you are viewing (mapped through later edits). Shown only when the file exists in the current branch.
+- **Open File** button in the editor title of extension diff / revision editors: opens the working file at the line you are viewing (mapped through later edits). Shown only when the file exists in the current branch.
 
 ## 0.2.1
 
-- Editor context menu **Jet Git ›** Show Git History for Selection (`git log -L`, log filtered to those commits), Show Local History for Selection (VS Code local history entries that changed the selected lines), Show Git History for File.
+- Editor context menu **JetVCS ›** Show Git History for Selection (`git log -L`, log filtered to those commits), Show Local History for Selection (VS Code local history entries that changed the selected lines), Show Git History for File.
 - Commit details: **↗** opens the current file at the lines that commit changed (tracked through later edits); shown only when the file exists in the current branch.
 
 ## 0.2.0
 
-- **Merge**: Merge… dialog (branch picker, `--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--no-verify`, `--allow-unrelated-histories`, `-m`) from the toolbar, branch menu and `Jet Git: Merge…`.
-- **Conflicts** (JetBrains-style): Conflicts dialog with Accept Yours / Accept Theirs / Merge…, and a three-pane merge window (Your version | Result | Changes from) with per-change apply/ignore, apply all non-conflicting, F7 navigation and an editable result.
-- **Commit tab**: VS Code-style Merge Changes / Staged Changes / Changes with hover actions; compact message box with ✨ generate (staged changes, or all changes when nothing is staged) and a split Commit ▾ button (Commit and Push, Amend); offer to stage all when nothing is staged (`jetGit.smartCommit`).
+- **Merge**: Merge… dialog (branch picker, `--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--no-verify`, `--allow-unrelated-histories`, `-m`) from the toolbar, branch menu and `JetVCS: Merge…`.
+- **Conflicts**: Conflicts dialog with Accept Yours / Accept Theirs / Merge…, and a three-pane merge window (Your version | Result | Changes from) with per-change apply/ignore, apply all non-conflicting, F7 navigation and an editable result.
+- **Commit tab**: VS Code-style Merge Changes / Staged Changes / Changes with hover actions; compact message box with ✨ generate (staged changes, or all changes when nothing is staged) and a split Commit ▾ button (Commit and Push, Amend); offer to stage all when nothing is staged (`cmykerJetVCS.smartCommit`).
 - **Push / Pull** always visible in the tab bar with ahead/behind counts; "Committed — Push" notification after a commit.
 - **Log**: changed files as List or Tree; vertical (side bar) layout with details below the log (3/4 height, resizable), branch drawer, compact rows with relative dates, long branch names truncated with `+N` overflow.
 - New icon.
 
 ## 0.1.0
 
-- Initial release: JetBrains-style log with graph, branches, commit details, commit context menu actions, commit tab with AI message generation.
+- Initial release: Git log with graph, branches, commit details, commit context menu actions, commit tab with AI message generation.

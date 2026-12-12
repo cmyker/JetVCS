@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <title>JetVCS</title>
+  <defs>
+    <linearGradient id="background" x2="0.8" y2="1">
+      <stop stop-color="#1D2F56"/>
+      <stop offset="1" stop-color="#0B1226"/>
+    </linearGradient>
+    <linearGradient id="track" x1="0" x2="1" y1="1" y2="0">
+      <stop stop-color="#48D5FF"/>
+      <stop offset="1" stop-color="#58F1BF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="29" fill="url(#background)" stroke="#324466" stroke-width="2"/>
+  <g fill="none" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M27 37 58 98" stroke="#958AFF"/>
+    <path d="M58 98 72 71Q77 62 87 62H101" stroke="#958AFF"/>
+    <path d="M58 98 94 27" stroke="url(#track)"/>
+  </g>
+  <g fill="#101D36" stroke-width="7">
+    <circle cx="27" cy="37" r="10" stroke="#B6AFFF"/>
+    <circle cx="101" cy="62" r="10" stroke="#B6AFFF"/>
+    <circle cx="58" cy="98" r="11" stroke="#FFFFFF"/>
+  </g>
+</svg>

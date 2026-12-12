@@ -1,13 +1,13 @@
 {
   "name": "jetvcs",
   "displayName": "JetVCS",
-  "description": "JetBrains-style Git log, branches, commit and merge tool window for VS Code",
-  "version": "0.8.0",
+  "description": "Explore Git history, compare branches, commit selected changes and resolve conflicts in Visual Studio Code.",
+  "version": "0.8.1",
   "publisher": "cmyker",
   "license": "MIT",
-  "icon": "media/jet-logo.png",
+  "icon": "media/jetvcs.png",
   "galleryBanner": {
-    "color": "#E4572E",
+    "color": "#0C1327",
     "theme": "dark"
   },
   "repository": {
@@ -34,19 +34,19 @@
         {
           "id": "cmykerJetVCSCommit",
           "title": "JetVCS Commit",
-          "icon": "media/jet-icon.svg"
+          "icon": "media/jetvcs-activity.svg"
         },
         {
           "id": "cmykerJetVCS",
           "title": "JetVCS Log",
-          "icon": "media/jet-icon.svg"
+          "icon": "media/jetvcs-activity.svg"
         }
       ],
       "activitybar": [
         {
           "id": "cmykerJetVCSSide",
           "title": "JetVCS",
-          "icon": "media/jet-icon.svg"
+          "icon": "media/jetvcs-activity.svg"
         }
       ]
     },
@@ -55,21 +55,21 @@
         {
           "type": "webview",
           "id": "cmykerJetVCS.commit",
-          "name": "Commit"
+          "name": "JetVCS Commit"
         }
       ],
       "cmykerJetVCS": [
         {
           "type": "webview",
           "id": "cmykerJetVCS.log",
-          "name": "Log"
+          "name": "JetVCS Log"
         }
       ],
       "cmykerJetVCSSide": [
         {
           "type": "webview",
           "id": "cmykerJetVCS.side",
-          "name": "Git"
+          "name": "JetVCS"
         }
       ]
     },
@@ -229,14 +229,14 @@
         },
         {
           "command": "cmykerJetVCS.openRevFile",
-          "when": "resourceScheme == cmyker-jetvcs && cmykerJetVCS.revFileExists"
+          "when": "(resourceScheme == cmyker-jetvcs || resourceScheme == cmyker-jetgit) && cmykerJetVCS.revFileExists"
         }
       ],
       "editor/title": [
         {
           "command": "cmykerJetVCS.openRevFile",
           "group": "navigation@-10",
-          "when": "resourceScheme == cmyker-jetvcs && cmykerJetVCS.revFileExists"
+          "when": "(resourceScheme == cmyker-jetvcs || resourceScheme == cmyker-jetgit) && cmykerJetVCS.revFileExists"
         }
       ]
     },
@@ -270,7 +270,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:vscode": "node test/run-vscode.js",
-    "package": "vsce package -o jetvcs.vsix",
+    "package": "vsce package --readme-path guide.md -o jetvcs.vsix",
     "pretest:vscode": "npm run package"
   },
   "devDependencies": {
