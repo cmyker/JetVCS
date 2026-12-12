@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Right-click a file in JetGit Commit to open its changes in the VS Code diff editor. Single-click still shows the inline preview.
+- Keep staged and unstaged comparisons distinct when reopening a diff after staging changes.
+
 ## 0.5.1
 
 - Separate JetGit Log and JetGit Commit in the bottom panel. Move Pull, Push and repository selection to the Log toolbar. Keep the tab switcher in the sidebar.

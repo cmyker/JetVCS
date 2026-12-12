@@ -6,7 +6,7 @@ JetGit is a Git tool window for VS Code. Use **JetGit Log** for branches and his
 
 Open **JetGit Commit** in the bottom panel or run **JetGit: Open Commit**. Select a file to see its unified diff beside the file list. Check a file to stage it, or use **Include change** on a text hunk. **Included in commit** shows the Git index, including edits staged elsewhere. Uncheck an included file or use **Exclude change** to keep those edits for later.
 
-**Roll Back File…** and **Roll back change…** restore unstaged tracked edits from the index after confirmation. Use **Open in Editor** for the native diff or file viewer, including large and binary files. Enter a message and choose **Commit** or **Commit and Push…**. Select **Amend last commit** to amend. File previews and commits use saved changes.
+**Roll Back File…** and **Roll back change…** restore unstaged tracked edits from the index after confirmation. Right-click a file and choose **Open Changes in Diff Editor** for a full-size VS Code diff. **Changes** compares the index with the working file. **Included in commit** compares HEAD with the index. **Open File** opens the working copy directly. Enter a message and choose **Commit** or **Commit and Push…**. Select **Amend last commit** to amend. File previews and commits use saved changes.
 
 ## Update a local branch while you work
 

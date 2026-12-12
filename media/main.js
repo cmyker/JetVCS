@@ -158,7 +158,7 @@
     h('div', { class: 'split' }, el.btnCommit, el.btnMore), el.amendChip);
   el.commitTab = h('div', { id: 'commitTab', class: 'hidden' }, el.changes, el.commitForm);
 
-  const review = REVIEW ? createCommitReview({ h, post, changes: el.changes }) : null;
+  const review = REVIEW ? createCommitReview({ h, post, menu, changes: el.changes }) : null;
   if (REVIEW) {
     el.reviewAmend = h('input', { type: 'checkbox', onchange: e => setAmend(e.target.checked) });
     el.reviewPush = h('button', { class: 'secondary', onclick: () => doCommit(true) }, 'Commit and Push…');

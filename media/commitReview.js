@@ -1,6 +1,6 @@
 'use strict';
 
-function createCommitReview({ h, post, changes }) {
+function createCommitReview({ h, post, menu, changes }) {
   const title = h('strong');
   const subtitle = h('span', { class: 'dim' });
   const progress = h('span', { role: 'status' });
@@ -23,6 +23,23 @@ function createCommitReview({ h, post, changes }) {
     post({ type: 'reviewAction', root, file: selected.entry.path, staged: selected.staged, action: name, index, token });
   }
 
+  function openDiff({ entry, staged }, repo) {
+    post({ type: 'openChange', root: repo, entry, staged });
+  }
+
+  function fileMenu(event, row) {
+    event.preventDefault();
+    const repo = root;
+    const { entry } = row;
+    if (selected?.key !== row.key) choose(row);
+    const items = entry.conflicted
+      ? [{ label: 'Resolve Conflict…', run: () => post({ type: 'resolve', root: repo, action: 'merge', paths: [entry.path] }) }]
+      : [{ label: 'Open Changes in Diff Editor', run: () => openDiff(row, repo) }];
+    if (entry.work !== 'D' && entry.index !== 'D')
+      items.push({ label: 'Open File', run: () => post({ type: 'openConflict', root: repo, path: entry.path }) });
+    menu(event, items);
+  }
+
   function preview(clear) {
     if (clear) {
       signature = undefined;
@@ -41,7 +58,7 @@ function createCommitReview({ h, post, changes }) {
       actions.append(h('button', { onclick: () => post({ type: 'resolve', root, action: 'merge', paths: [entry.path] }) }, 'Resolve Conflict…'));
       return;
     }
-    actions.append(h('button', { onclick: () => post({ type: 'openChange', root, entry, staged }) }, 'Open in Editor'));
+    actions.append(h('button', { onclick: () => openDiff(selected, root) }, 'Open in Diff Editor'));
     if (!staged && !entry.untracked)
       actions.append(h('button', { title: 'Restore the working file from the Git index', onclick: () => action('rollback') }, 'Roll Back File…'));
     post({ type: 'reviewPreview', id, root, file: entry.path, staged });
@@ -86,7 +103,7 @@ function createCommitReview({ h, post, changes }) {
         const name = h('button', { class: 'review-name', 'data-key': row.key, title: entry.path,
           onclick: () => choose(row) }, entry.path);
         const status = staged ? entry.index : entry.work;
-        elements.push(h('div', { class: 'review-row' }, checkbox, name, h('span', { class: 'st-' + status }, status)));
+        elements.push(h('div', { class: 'review-row', oncontextmenu: event => fileMenu(event, row) }, checkbox, name, h('span', { class: 'st-' + status }, status)));
       }
     }
     changes.replaceChildren(...(elements.length ? elements : [h('p', { class: 'empty' }, 'No local changes.')]));
