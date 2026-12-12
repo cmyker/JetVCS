@@ -43,6 +43,15 @@ test('date and literal path filters respect local day boundaries, ranges and lim
     assert.deepEqual(f.editorState(), before);
 });
 
+test('a range through 2100 uses the requested boundaries even for future commits', async t => {
+    const { commit, subjects } = history(t);
+    commit('docs/guide/topic', 'Before', '@4070908800 +0000'); // 2099-01-01 UTC
+    commit('docs/guide/topic', 'After', '@4133980800 +0000'); // 2101-01-01 UTC
+    const path = 'docs/guide';
+    assert.deepEqual(await subjects({ path, since: '2000-01-01', until: '2100-01-01' }), ['Before']);
+    assert.deepEqual(await subjects({ path, since: '2100-01-01' }), ['After']);
+});
+
 test('case and regular expression options compose with a literal author and literal filenames', async t => {
     const { commit, subjects } = history(t);
     const special = process.platform === 'win32' ? '[test]' : ':(exclude)*';

@@ -5,7 +5,7 @@
 - Keep Git commands tied to the selected workspace repository. Recheck files and the active branch before acting on a delayed confirmation.
 - Preserve partial staging, literal filenames, file modes and renamed paths. Refuse stale rollback, discard and conflict resolutions when files or unsaved editors have changed.
 - Preserve binary diffs and line endings, ask which version to use for line-ending-only conflicts and bound the read-only revision cache.
-- Correct filtered history membership, merge file lists, dependent multi-reverts and stale interactive rebase plans.
+- Correct filtered history membership, date ranges beyond 2038, merge file lists, dependent multi-reverts and stale interactive rebase plans.
 - Add contributor and agent instructions, automatic lint hooks, CI checks, Git and editor regression tests, coverage requirements and VSIX validation.
 
 ## 0.8.1
