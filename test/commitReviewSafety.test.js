@@ -152,6 +152,37 @@ test('hunk actions reject invalid sides and stale content, and preserve CRLF wit
     assert.equal(await git.run(['show', ':tracked']), 'one\r\ntwo');
 });
 
+for (const action of ['include', 'exclude', 'rollback']) {
+    for (const insertion of [true, false]) {
+        test(action + ' targets the selected repeated block after an earlier ' + (insertion ? 'insertion' : 'deletion'), async t => {
+            const { file, git, local } = open(t);
+            // Each section is ten lines long. The first hunk shifts the second by exactly
+            // one section, so applying at the wrong offset still matches all the context.
+            const section = (name, value) => ['section ' + name, 'alpha', 'beta', 'gamma', value,
+                'delta', 'epsilon', 'zeta', 'kappa', 'end'];
+            const text = (header, value) => [
+                ...(header ? section('header', 'other') : []),
+                ...section('A', insertion ? 'on' : 'off'),
+                ...section('B', value),
+                ...section('C', insertion ? 'off' : 'on')
+            ].join('\n') + '\n';
+            const original = text(!insertion, 'off');
+            const edited = text(insertion, 'on');
+            const staged = action === 'exclude';
+            fs.writeFileSync(file('tracked'), original);
+            local('commit', '-am', 'Repeated sections');
+            fs.writeFileSync(file('tracked'), edited);
+            if (staged) local('add', 'tracked');
+            const preview = await reviewPatch(git, 'tracked', staged);
+            assert.equal(preview.hunks.length, 2);
+            await applyReviewHunk(git, { action, file: 'tracked', staged, token: preview.token, index: 1 });
+            const expectedIndex = action === 'include' ? text(!insertion, 'on') : staged ? text(insertion, 'off') : original;
+            assert.equal(await git.run(['show', ':tracked']), expectedIndex);
+            assert.equal(fs.readFileSync(file('tracked'), 'utf8'), action === 'rollback' ? text(insertion, 'off') : edited);
+        });
+    }
+}
+
 test('embedded carriage returns and Unicode separators cannot split a real hunk into fake ones', async t => {
     const { git, file } = open(t);
     const text = 'before\r@@ -1,2 +3 @@ first\u2028@@ -1 +2 @@ second\u2029diff --git data\nafter\n';

@@ -92,6 +92,20 @@ test('log, commit body and rebase history preserve record separators and empty m
     assert.deepEqual((await git.rangeFromBase('main')).map(c => c.body), [body, '']);
 });
 
+test('log displays the same commit date used by date filters and retains the original author', async t => {
+    const { git } = setup(t);
+    await git.run(['commit', '-m', 'Reapplied change'], { env: {
+        GIT_AUTHOR_NAME: 'Original Author', GIT_AUTHOR_EMAIL: 'author@example.invalid',
+        GIT_AUTHOR_DATE: '2024-01-02 12:00:00', GIT_COMMITTER_DATE: '2024-07-07 12:00:00'
+    } });
+    const onDay = day => git.log({ limit: 10, filters: { since: day, until: day }, search: 'Reapplied change' });
+    assert.deepEqual(await onDay('2024-01-02'), []);
+    const [row] = await onDay('2024-07-07');
+    assert.equal(row.author, 'Original Author');
+    assert.equal(row.email, 'author@example.invalid');
+    assert.equal(row.date, new Date('2024-07-07T12:00:00').getTime() / 1000);
+});
+
 test('status and numstat preserve unusual names, renamed files and binary data', async t => {
     const { git, local, write } = setup(t);
     const previous = process.platform === 'win32' ? 'old file' : 'old\nfile\t';

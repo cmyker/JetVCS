@@ -1,5 +1,15 @@
 # JetVCS changelog
 
+## Unreleased
+
+- Keep checkout from restoring a same-named file when a branch disappears. Resolve branch and tag names separately.
+- Apply individual changes to the selected block when identical lines appear elsewhere in the file.
+- Confirm branch and tag push destinations, preserve upstream settings and stop a rejected push retry if the branch changes.
+- Protect Force Push against background fetches during confirmation, including after an amend.
+- Recheck merge and history targets after prompts. Confirm Fixup and check whether the parent commit was published.
+- Stop the initial GitHub push if a file changes during confirmation. Keep late commit suggestions and commit results from overwriting newer drafts.
+- Keep file history on its nested or external repository. Show the same committer date that Git uses to filter the Log.
+
 ## 0.9.0
 
 - Migrate the extension host and webviews to strict TypeScript and add a VS Code launch configuration for debugging.

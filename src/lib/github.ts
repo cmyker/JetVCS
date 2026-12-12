@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import type { Git } from './git';
+import { workingSnapshot } from './commitReview';
 
 type VSCode = typeof import('vscode');
 interface ShareDefaults {
@@ -132,7 +133,17 @@ export async function shareOnGitHub(
     await git.run(['remote', 'add', o.remote, repo.cloneUrl]);
     await checkBranch();
     if (!branch.hash) {
-        const paths = (await git.status()).map(file => file.path);
+        const files = await git.status();
+        const paths = files.map(file => file.path);
+        const snapshot = async () => {
+            const stamps = [];
+            for (const file of files) {
+                const gitlink = file.indexMode === '160000' && file.workMode === '160000';
+                stamps.push(await workingSnapshot(git, file.path, { gitlink }));
+            }
+            return stamps;
+        };
+        const before = JSON.stringify([files, await snapshot()]);
         const n = paths.length;
         const pick = n ? await vscode.window.showInformationMessage(`${o.owner}/${o.name} was created. The repository has no commits yet — commit all ${n} file${n === 1 ? '' : 's'} as "Initial commit" and push?`, { modal: true }, 'Commit and Push') : undefined;
         if (pick !== 'Commit and Push') {
@@ -141,7 +152,7 @@ export async function shareOnGitHub(
         }
         await checkBranch();
         const current = await git.status();
-        if (current.length !== n || current.some((file, i) => file.path !== paths[i]))
+        if (JSON.stringify([current, await snapshot()]) !== before)
             throw new Error('The files changed during confirmation. Review and commit them before pushing.');
         await git.runPaths(['add', '-A'], paths);
         await git.run(['commit', '-m', 'Initial commit']);

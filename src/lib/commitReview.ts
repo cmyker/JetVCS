@@ -40,7 +40,7 @@ export async function reviewEntry(git: Git, name: string, staged: boolean) {
 
 // Restore/checkout can remove a directory (including ignored files) when the
 // index contains a file there. Never follow a symlink through a parent either.
-export async function workingSnapshot(git: Git, name: string) {
+export async function workingSnapshot(git: Git, name: string, options?: { gitlink: boolean }) {
     if (typeof name !== 'string' || name.includes('\0') || path.isAbsolute(name)
         || (path.sep === '\\' && name.includes('\\')))
         throw new Error('Expected a repository-relative file path.');
@@ -59,6 +59,10 @@ export async function workingSnapshot(git: Git, name: string) {
         if (i < parts.length - 1 && !stat.isDirectory())
             throw new Error('Cannot restore ' + name + ' because its parent is no longer a directory.');
     }
+    // Sharing a submodule stages its checked-out commit. Rollback must still
+    // reject all directories, and an uninitialized module must not read the parent HEAD.
+    if (options?.gitlink && stat?.isDirectory())
+        return 'gitlink:' + (await git.run(['-C', name, '--git-dir=.git', 'rev-parse', '--verify', 'HEAD'])).trim();
     if (!stat || (!stat.isFile() && !stat.isSymbolicLink()))
         throw new Error('Cannot restore ' + name + ' over a directory or special file.');
     return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -167,6 +171,17 @@ export async function reviewPatch(git: Git, name: string, staged: boolean): Prom
     return { header, hunks, partial, token, rollbackToken };
 }
 
+// git apply starts searching at the destination line. In a standalone hunk,
+// earlier insertions and deletions no longer shift that line. Use the source
+// position on both sides so repeated context cannot select a different block.
+function isolatedHunk(hunk: string, reverse: boolean) {
+    const range = /^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@/.exec(hunk);
+    if (!range) throw new Error('Cannot identify the selected change.');
+    const [header, oldLine, oldCount = '', newLine, newCount = ''] = range;
+    const line = reverse ? newLine : oldLine;
+    return `@@ -${line}${oldCount} +${line}${newCount} @@` + hunk.slice(header.length);
+}
+
 export async function applyReviewHunk(git: Git, request: ReviewRequest) {
     const { file, staged, token, index, action } = request;
     if (typeof staged !== 'boolean') throw new Error('Choose a staged or working change.');
@@ -178,5 +193,6 @@ export async function applyReviewHunk(git: Git, request: ReviewRequest) {
     else if (action === 'exclude' && staged) args.push('--cached', '--reverse');
     else if (action === 'rollback' && !staged) args.push('--reverse');
     else throw new Error('This action is unavailable for the selected change.');
-    await git.run([...args, '-'], { input: patch.header + patch.hunks[index] });
+    const hunk = index === 0 ? patch.hunks[index] : isolatedHunk(patch.hunks[index], action !== 'include');
+    await git.run([...args, '-'], { input: patch.header + hunk });
 }

@@ -1,4 +1,4 @@
-/* global createCommitReview, createLogFilters */
+/* global createCommitReview, createLogFilters, matchesDraft */
 (function () {
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
@@ -23,6 +23,7 @@
   }
   let fileComparison: FileComparison | null = null;
   let active: CommitState | undefined; // common state in both panels
+  let draftRevision = 0;
   let logState: LogState | undefined; // log-specific fields are only sent to the log and sidebar
   let syncProgress: SyncProgress | null = null;
   let selected: string[] = [];       // selected commit hashes (display order)
@@ -210,13 +211,20 @@
   el.logTab = h('div', { style: 'display:flex;flex-direction:column;flex:1;min-height:0' }, el.toolbar, logFilters.panel, el.comparison, el.banner, el.main, el.filePane);
 
   el.changes = h('div', { id: 'changes' });
-  el.msg = h('textarea', { id: 'msg', 'aria-label': 'Commit message', rows: REVIEW ? 2 : 3, placeholder: 'Commit message', oninput: () => { ui.message = el.msg.value; save(); updateCommitButtons(); fitMsg(); } });
+  el.msg = h('textarea', { id: 'msg', 'aria-label': 'Commit message', rows: REVIEW ? 2 : 3, placeholder: 'Commit message', oninput: () => {
+    draftRevision++;
+    ui.message = el.msg.value; save(); updateCommitButtons(); fitMsg();
+  } });
   // the message box grows with its content (CSS caps it)
   function fitMsg() {
     el.msg.style.height = 'auto'; el.msg.style.height = el.msg.scrollHeight + 2 + 'px';
   }
   // compact, VS Code-like: ✨ inside the message box, one split Commit button (▾ = push / amend)
-  el.gen = h('button', { class: 'gen', title: 'Generate commit message from staged changes', onclick: () => post({ type: 'generate' }) }, glyph('sparkle'));
+  function generateMessage() {
+    if (active && !el.gen.classList.contains('busy'))
+      post({ type: 'generate', head: active.current, revision: draftRevision });
+  }
+  el.gen = h('button', { class: 'gen', title: 'Generate commit message from staged changes', onclick: generateMessage }, glyph('sparkle'));
   el.btnCommit = h('button', { class: 'primary main', onclick: () => doCommit(false) }, 'Commit');
   el.btnMore = h('button', { class: 'primary more', title: 'More commit actions', onclick: commitMore }, '▾');
   el.amendChip = h('span', { class: 'chip hidden', title: 'Amending the last commit — click to cancel', onclick: () => setAmend(false) }, 'Amend ✕');
@@ -377,6 +385,7 @@
         if (sig === lastSig) { if (active) review?.refreshPreview(); break; }
         if (active?.repos[active.repo]?.root !== next?.repos[next.repo]?.root ||
             active?.current.name !== next?.current.name || active?.current.hash !== next?.current.hash) {
+          draftRevision++;
           ui.amend = false;
         }
         if (active?.repos[active.repo]?.root !== next?.repos[next.repo]?.root) {
@@ -409,9 +418,13 @@
           renderDetails();
         }
         break;
+      case 'requestGeneration':
+        if (REVIEW && m.root === active?.repos[active.repo]?.root) generateMessage();
+        break;
       case 'setMessage':
-        if (m.amend && (!ui.amend || m.root !== active?.repos[active.repo]?.root || el.msg.value.trim())) break;
+        if (!matchesDraft(active, draftRevision, m) || (m.amend && (!ui.amend || el.msg.value.trim()))) break;
         if (m.force || !el.msg.value.trim()) {
+          draftRevision++;
           if (REVIEW && m.force && m.message === '') ui.amend = false;
           el.msg.value = ui.message = m.message;
           save();
@@ -704,7 +717,7 @@
         class: 'b-item' + extra + (b.current ? ' current' : '') + (picked ? ' sel' : ''),
         title: b.name + (b.upstream ? ' → ' + b.upstream : ''),
         onclick: e => clickBranch(e, b), onkeydown: e => onBranchKey(e, b),
-        ondblclick: e => !e.ctrlKey && !e.metaKey && !b.current && post({ type: 'branchAction', action: 'checkout', branch: bi(b) }),
+        ondblclick: e => !e.ctrlKey && !e.metaKey && !b.current && post({ type: 'branchAction', action: 'checkout', branch: bi(b), full: b.full }),
         oncontextmenu: e => { e.preventDefault(); branchMenu(e, b); }
       }, h('span', { class: 'branch-icon' }, !favorite && glyph(b.current ? 'check' : 'git-branch'), star),
         h('span', { class: 'nm' }, label),
@@ -758,7 +771,7 @@
     el.branches.replaceChildren(...kids);
     if (previous) el.branches.querySelector<HTMLElement>('[data-branch-ref="' + CSS.escape(previous) + '"]')?.focus();
   }
-  const bi = (b: ViewBranch) => ({ name: b.name, remote: b.remote, current: b.current });
+  const bi = (b: ViewBranch) => ({ name: b.name, remote: b.remote, current: b.current, hash: b.hash });
   function trackTxt(t: string) { const a = /ahead (\d+)/.exec(t), b = /behind (\d+)/.exec(t); return (a ? '↑' + a[1] : '') + (b ? ' ↓' + b[1] : '') || (t.includes('gone') ? 'gone' : ''); }
 
   function branchMenu(e: MenuPosition, b: ViewBranch) {
@@ -1205,10 +1218,16 @@
     const S = active;
     if (!S) return;
     review?.setBusy(true);
-    post({ type: 'commit', root: S.repos[S.repo].root, head: S.current, message: el.msg.value, amend: ui.amend, push });
+    const amend = ui.amend;
     if (!REVIEW) setAmend(false);
+    post({ type: 'commit', root: S.repos[S.repo].root, head: S.current, revision: ++draftRevision, message: el.msg.value, amend, push });
   }
-  function setAmend(on: boolean) { ui.amend = on; if (on && !el.msg.value.trim()) post({ type: 'amendMessage' }); updateCommitButtons(); }
+  function setAmend(on: boolean) {
+    if (ui.amend !== on) draftRevision++;
+    ui.amend = on;
+    if (on && !el.msg.value.trim()) post({ type: 'amendMessage' });
+    updateCommitButtons();
+  }
   function commitMore() {
     const r = el.btnMore.getBoundingClientRect();
     const ok = !el.btnCommit.disabled;

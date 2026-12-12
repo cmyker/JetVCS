@@ -11,8 +11,9 @@ export interface LogFilter extends LogFilters {
     comparison?: BranchComparison;
 }
 
-export type BranchTarget = Pick<Branch, 'name' | 'remote' | 'current'>;
+export type BranchTarget = Pick<Branch, 'name' | 'remote' | 'current' | 'hash'>;
 export type Resolution = 'merge' | 'ours' | 'theirs' | 'markResolved';
+export interface DraftTarget { head: CurrentBranch; revision: number }
 
 export interface ModalResults {
     share: ShareOptions;
@@ -24,7 +25,8 @@ export interface ModalResults {
 // The view adds the current root at send time. Startup and no-repository
 // actions may omit it. Repository actions still verify it in the handler.
 export type WebviewMessage = { root?: string } & (
-    | { type: 'ready' | 'refresh' | 'loadMore' | 'clearHistory' | 'share' | 'revealActiveFile' | 'messageHistory' | 'generate' | 'amendMessage' }
+    | { type: 'ready' | 'refresh' | 'loadMore' | 'clearHistory' | 'share' | 'revealActiveFile' | 'messageHistory' | 'amendMessage' }
+    | ({ type: 'generate' } & DraftTarget)
     | { type: 'setFilter'; filter: Partial<LogFilter> }
     | { type: 'selectRepo'; targetRoot?: string; index?: number }
     | { type: 'modalResult'; id: number; value: ModalResults[keyof ModalResults] | null }
@@ -48,5 +50,5 @@ export type WebviewMessage = { root?: string } & (
     | { type: 'stage' | 'unstage' | 'discard'; entries: Status[] }
     | { type: 'markResolved'; entry: Status }
     | { type: 'openChange'; entry: Status; staged: boolean }
-    | { type: 'commit'; head: CurrentBranch; message: string; amend: boolean; push: boolean }
+    | ({ type: 'commit'; message: string; amend: boolean; push: boolean } & DraftTarget)
 );

@@ -295,7 +295,8 @@ export class Git {
     async log(opts: LogOptions): Promise<Commit[]> {
         // NUL is safe as both field and record separator. A commit subject may
         // contain other control characters, including the ASCII record separator.
-        const fmt = ['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].join('%x00');
+        // Git's --since-as-filter and --until use the committer timestamp.
+        const fmt = ['%H', '%P', '%an', '%ae', '%ct', '%D', '%s'].join('%x00');
         const args = ['log', '--topo-order', '-z', '--no-color', '--no-show-signature', `-n${opts.limit}`, `--format=${fmt}`, '--decorate=short'];
         if (opts.noWalk)
             args.push('--no-walk=sorted');

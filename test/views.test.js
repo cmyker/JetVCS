@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./fixture');
 const vscode = require('./vscode');
@@ -51,6 +52,47 @@ function repo(t) {
     const f = fixture();
     t.after(f.cleanup);
     return f;
+}
+
+for (const kind of ['file', 'selection']) {
+    test(kind + ' history keeps the editor repository across refreshes outside workspace roots', async t => {
+        const f = repo(t);
+        const nested = kind === 'file';
+        const upstream = path.join(f.dir, 'upstream');
+        const text = 'new text\n';
+        fs.writeFileSync(path.join(upstream, 'tracked'), text);
+        f.upstream('commit', '-am', 'Only in editor repository');
+        const tip = f.upstream('rev-parse', 'HEAD');
+        const editorRepo = nested ? path.join(f.root, 'nested') : upstream;
+        if (nested) f.local('clone', '-q', upstream, editorRepo);
+        const editorRoot = f.local('-C', editorRepo, 'rev-parse', '--show-toplevel');
+        const editorPath = !nested && process.platform !== 'win32' ? path.join(f.dir, 'editor') : editorRoot;
+        if (editorPath !== editorRoot) fs.symlinkSync(editorRoot, editorPath, 'dir');
+        const { provider, view } = host(t, nested ? [f.root] : []);
+        const log = view('log');
+        vscode.window.activeTextEditor = {
+            document: { uri: { scheme: 'file', fsPath: path.join(editorPath, 'tracked') }, getText: () => text },
+            selection: { start: { line: 0 }, end: { line: 0, character: 3 } }
+        };
+        await provider.historyForEditor(kind);
+        assert.equal(log.latest('error'), undefined);
+        assert.equal(log.state?.focus, tip);
+        await log.send('refresh');
+        assert.equal(log.state.repos[log.state.repo].root, editorRoot);
+        assert.deepEqual(log.state.commits.map(c => c.hash), [tip, f.original]);
+
+        if (nested) {
+            await log.send('selectRepo', { targetRoot: f.local('rev-parse', '--show-toplevel') });
+            assert.deepEqual(log.state.commits.map(c => c.hash), [f.original]);
+            assert.equal(log.state.repos.length, 1);
+        } else {
+            vscode.workspace.workspaceFolders = [{ uri: { fsPath: f.root } }];
+            fs.renameSync(upstream, path.join(f.dir, 'moved'));
+            await log.send('refresh');
+            assert.equal(log.latest('error'), undefined);
+            assert.deepEqual(log.state.commits.map(c => c.hash), [f.original]);
+        }
+    });
 }
 
 test('filtered logs preserve HEAD membership and pushed state across hidden ancestors', async t => {

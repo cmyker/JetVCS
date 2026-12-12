@@ -13,7 +13,7 @@ import { updateBranch } from './updateBranch';
 import { reviewEntry, reviewPatch, applyReviewHunk, setReviewInclusion, workingSnapshot, rollbackReviewFile } from './commitReview';
 import { commitRangeFiles } from './commitRange';
 import { commitMessages } from './commitMessages';
-import type { BranchTarget, LogFilter, ModalResults, Resolution, WebviewMessage } from './providerTypes';
+import type { BranchTarget, DraftTarget, LogFilter, ModalResults, Resolution, WebviewMessage } from './providerTypes';
 
 type ComparisonSession = { id: string; root: string } & (
     { files?: undefined } | { files: FileChange[]; leftHash: string; leftLabel: string; tip: Branch }
@@ -141,9 +141,12 @@ export class JetVCSProvider implements vscode.WebviewViewProvider {
     active?: vscode.WebviewView;
     commitView?: vscode.WebviewView;
     pendingMerge?: { root: string; message: string };
+    private pendingGeneration?: string;
+    private readonly generating = new WeakSet<vscode.WebviewView>();
     pendingConflictRoot?: string;
     logView?: vscode.WebviewView;
     roots: string[] = [];
+    private editorRoot?: string;
     repoIdx = 0;
     limit = PAGE;
     filter: LogFilter = { branch: null, search: '', author: '' };
@@ -215,6 +218,7 @@ export class JetVCSProvider implements vscode.WebviewViewProvider {
 ${mode === 'commit' ? '<link rel="stylesheet" href="' + style('commitReview.css') + '">' : ''}
 </head><body><div id="app" data-mode="${mode}"></div>
 <script nonce="${nonce}" src="${script('logFilters.js')}"></script>
+<script nonce="${nonce}" src="${script('draft.js')}"></script>
 ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')}"></script>` : ''}
 <script nonce="${nonce}" src="${script('main.js')}"></script></body></html>`;
     }
@@ -235,7 +239,19 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             if (r)
                 found.add(r);
         }
+        // File history may have selected a nested or external repository. Keep
+        // it only while selected and never substitute an enclosing repository.
+        const editorRoot = this.editorRoot;
+        const valid = editorRoot && !found.has(editorRoot) && await Git.findRoot(editorRoot) === editorRoot;
+        if (editorRoot !== this.editorRoot) return;
         const previous = this.roots[this.repoIdx];
+        if (valid && previous === editorRoot) found.add(previous);
+        else this.editorRoot = undefined;
+        if (previous && !found.has(previous)) {
+            this.filter = { branch: null, search: '', author: '' };
+            this.pendingFocus = '';
+            this.limit = PAGE;
+        }
         this.roots = [...found];
         this.repoIdx = Math.max(0, this.roots.indexOf(previous));
     }
@@ -444,7 +460,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                     this.deliverMergeMessage();
                 }
                 this.showSyncProgress();
-                return this.refresh();
+                await this.refresh();
+                if (dedicated) this.deliverGenerationRequest();
+                return;
             case 'refresh': return this.refresh();
             case 'loadMore':
                 this.limit += PAGE;
@@ -666,7 +684,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                         }
                     });
                 }
-                return this.guard(git, `JetVCS: ${m.action}`, () => this.branchAction(git, m.action, m.branch));
+                return this.guard(git, `JetVCS: ${m.action}`, () => this.branchAction(git, m.action, m.branch, m.full));
             case 'tagAction': return this.guard(git, `JetVCS: ${m.action}`, () => this.tagAction(git, m.action, m.name));
             case 'toolbar': return this.guard(git, `JetVCS: ${m.action}`, () => this.toolbar(git, m.action));
             case 'op': return this.guard(git, `JetVCS: ${m.action}`, async () => {
@@ -694,13 +712,13 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                         const current = await git.currentBranch();
                         if (git.root !== m.root || current.name !== m.head?.name || current.hash !== m.head?.hash)
                             throw new Error('The active branch or commit changed. Review the current changes and retry.');
-                        return this.commit(git, m.message, !!m.amend, !!m.push, dedicated);
+                        return this.commit(git, m.message, !!m.amend, !!m.push, dedicated, { view, head: current, revision: m.revision });
                     });
                 } finally {
                     if (dedicated) sendToView(view, { type: 'reviewDone' });
                 }
             }
-            case 'generate': return this.generate(git);
+            case 'generate': return this.generateForView(git, view, m);
             case 'amendMessage': {
                 const c = await git.tryRun(['log', '-1', '--format=%B']);
                 return sendToView(view, { type: 'setMessage', message: (c || '').trim(), force: true, amend: true, root: git.root });
@@ -740,13 +758,26 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
     // ---------- merge / conflicts ----------
     async mergeDialog(git: Git, branch?: string) {
         const cur = await git.currentBranch();
-        const names = (await git.branches()).filter(b => !b.current).map(b => b.name);
+        const sources = (await git.branches()).filter(b => !b.current);
+        const names = sources.map(b => b.name);
         const res = await this.askModal('merge', { current: cur.name, branch, names });
         if (!res || !res.branch) return;
+        const source = sources.find(b => b.name === res.branch);
+        if (!source) throw new Error('The source branch changed. Open Merge again.');
+        let message = res.message;
+        if (!message?.trim() && res.mode !== 'squash' && res.mode !== 'ff-only') {
+            // Merging the verified ID directly would lose the branch name. Give
+            // Git the same description it reads from FETCH_HEAD for a named ref.
+            const kind = source.remote ? 'remote-tracking branch' : 'branch';
+            const name = source.full.replace(/^refs\/(heads|remotes)\//, '');
+            const input = `${source.hash}\t\t${kind} '${name}' of .\n`;
+            message = (await git.run(['fmt-merge-msg'], { input })).trimEnd();
+        }
         const now = await git.currentBranch();
-        if (now.name !== cur.name || now.hash !== cur.hash || !names.includes(res.branch))
+        if (!(await git.branches()).some(b => b.full === source.full && b.hash === source.hash) ||
+            this.git?.root !== git.root || now.name !== cur.name || now.hash !== cur.hash)
             throw new Error('The target or source branch changed. Open Merge again.');
-        await this.doMerge(git, res.branch, res);
+        await this.doMerge(git, source.hash, { ...res, message });
     }
     async doMerge(git: Git, ref: string, o: MergeOptions) {
         await git.merge(ref, o);
@@ -934,6 +965,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
         await this.discoverRepos();
         let idx = this.roots.indexOf(root);
         if (idx < 0) {
+            this.editorRoot = root;
             this.roots.push(root);
             idx = this.roots.length - 1;
         }
@@ -961,8 +993,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             return;
         }
         const git = new Git(root);
-        const rel = path.relative(root, file).split(path.sep).join('/');
         try {
+            // Git reports a physical root. Resolve the parent but preserve the
+            // tracked entry itself when it is a symbolic link.
+            const parent = await fs.promises.realpath(path.dirname(file));
+            const rel = path.relative(root, path.join(parent, path.basename(file))).split(path.sep).join('/');
             if (kind === 'file')
                 return this.showHistory(root, await git.fileHistory(rel), path.basename(rel));
             const { s, e } = selLines(ed);
@@ -1083,7 +1118,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
         await git.runPaths(['clean', '-f'], untracked, false);
     }
     // ---------- commit panel ----------
-    async commit(git: Git, message: string, amend: boolean, push: boolean, stagedOnly = false) {
+    async commit(git: Git, message: string, amend: boolean, push: boolean, stagedOnly = false,
+        draft?: DraftTarget & { view: vscode.WebviewView }) {
         if (!message.trim() && !amend) {
             vscode.window.showWarningMessage('Enter a commit message.');
             this.cancel();
@@ -1126,7 +1162,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
         else
             args.push('--no-edit');
         await git.run(args);
-        this.post({ type: 'setMessage', message: '', force: true });
+        if (draft && this.views.has(draft.view) && this.git?.root === git.root && Number.isSafeInteger(draft.revision))
+            sendToView(draft.view, { type: 'setMessage', message: '', force: true, root: git.root,
+                head: draft.head, revision: draft.revision });
         // committed files leave Changes / Staged right away, not after the push (which can be slow or wait on a dialog)
         await this.doRefresh();
         if (push) {
@@ -1148,20 +1186,41 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             });
         });
     }
-    async generate(git?: Git) {
-        git = git || this.git;
-        if (!git)
-            return;
-        this.post({ type: 'generating', on: true });
+    // The palette can focus Commit before its webview is ready. Ask that view
+    // for the same draft snapshot the Generate button would have sent.
+    async generate() {
+        this.pendingGeneration = this.git?.root;
+        if (!this.pendingGeneration || !this.commitView) return;
+        await this.refresh();
+        this.deliverGenerationRequest();
+    }
+    private deliverGenerationRequest() {
+        const root = this.pendingGeneration;
+        this.pendingGeneration = undefined;
+        if (root && root === this.git?.root && this.commitView)
+            sendToView(this.commitView, { type: 'requestGeneration', root });
+    }
+    private async generateForView(git: Git, view: vscode.WebviewView, { head, revision }: DraftTarget) {
+        if (!Number.isSafeInteger(revision) || this.generating.has(view) || !this.views.has(view)) return;
+        const current = async () => {
+            const branch = await git.currentBranch();
+            return this.views.has(view) && this.git?.root === git.root && branch.name === head?.name &&
+                branch.hash === head.hash && branch.detached === head.detached;
+        };
+        this.generating.add(view);
+        sendToView(view, { type: 'generating', on: true });
         try {
+            if (!await current()) return;
             const msg = await generateCommitMessage(git);
-            this.post({ type: 'setMessage', message: msg, force: true });
+            if (await current())
+                sendToView(view, { type: 'setMessage', message: msg, force: true, root: git.root, head, revision });
         }
         catch (e) {
             vscode.window.showWarningMessage(errorMessage(e));
         }
         finally {
-            this.post({ type: 'generating', on: false });
+            this.generating.delete(view);
+            if (this.views.has(view)) sendToView(view, { type: 'generating', on: false });
         }
     }
     // ---------- toolbar / push / pull ----------
@@ -1207,29 +1266,89 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             this.showSyncProgress();
         }
     }
-    async push(git: Git, force: boolean, spec?: { remote: string; ref: string; branch: string }) {
-        if (spec) {
-            await this.syncing('push', () => git.run(['push', spec.remote, `${spec.ref}:refs/heads/${spec.branch}`]));
-            return;
+    private async pushRemote(git: Git, configured?: string) {
+        const remotes = await git.remotes();
+        if (configured) {
+            if (!remotes.includes(configured)) throw new Error('The configured push remote is unavailable.');
+            return configured;
         }
+        if (!remotes.length) throw new Error('No remote configured.');
+        if (remotes.length === 1) return remotes[0];
+        const remote = await vscode.window.showQuickPick(remotes, { title: 'Choose a remote to push to' });
+        if (!remote) this.cancel();
+        return remote;
+    }
+    // Branch and tag menu actions can target an inactive ref. Never let HEAD
+    // or an alphabetically earlier remote choose what is published.
+    private async pushDestination(git: Git, ref: string, expected?: Branch) {
+        await git.run(['check-ref-format', ref]);
+        const read = async () => {
+            const format = '%(refname)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(push:remotename)%00%(push:remoteref)%00%(upstream)';
+            return (await git.run(['for-each-ref', '--count=1', '--format=' + format, ref])).trimEnd();
+        };
+        const snapshot = await read();
+        const [full, hash, trackingRemote, trackingRef, pushRemote, pushRef, upstream] = snapshot.split('\0');
+        if (full !== ref || (expected && expected.hash !== hash))
+            throw new Error('The selected branch or tag changed. Refresh and retry.');
+        const remote = await this.pushRemote(git, pushRemote || trackingRemote);
+        const dest = pushRef || (remote === trackingRemote && trackingRef) || ref;
+        const branch = ref.startsWith('refs/heads/');
+        if (branch && !dest.startsWith('refs/heads/')) throw new Error('Choose a branch as the push destination.');
+        const urls = () => git.run(['remote', 'get-url', '--push', '--all', '--', remote]);
+        const before = await urls();
+        const verify = async () => {
+            if (await read() !== snapshot || await urls() !== before || this.git?.root !== git.root)
+                throw new Error('The selected ref or push destination changed. Review it before pushing.');
+        };
+        const tracking = (remote === trackingRemote && dest === trackingRef && upstream) ||
+            'refs/remotes/' + remote + '/' + dest.slice('refs/heads/'.length);
+        return { remote, dest, tracking, verify, setUpstream: branch && !trackingRemote };
+    }
+    private async pushRef(git: Git, ref: string, force = false, expected?: Branch) {
+        const target = force ? await this.historyTarget(git) : undefined;
+        const { remote, dest, tracking, verify, setUpstream } = await this.pushDestination(git, ref, expected);
+        // A background fetch during the prompt must never expand the lease.
+        // An empty expected value only permits creating a missing remote ref.
+        const lease = force ? (await git.tryRun(['show-ref', '--verify', '--hash', tracking]))?.trim() || '' : '';
+        const action = force ? 'Force Push' : 'Push';
+        const branch = ref.startsWith('refs/heads/');
+        const label = dest.replace(/^refs\/(heads|tags)\//, '');
+        await this.confirm(`${action} ${branch ? 'branch' : 'tag'} '${ref.replace(/^refs\/(heads|tags)\//, '')}' to ${remote}/${label}${force ? ' with lease' : ''}?`, action);
+        await verify();
+        await target?.verify();
+        const flags = force ? ['--force-with-lease=' + dest + ':' + lease] : [];
+        if (setUpstream) flags.push('-u');
+        await this.syncing('push', () => git.run(['push', ...flags, '--', remote, `${ref}:${dest}`]));
+    }
+    async push(git: Git, force: boolean) {
+        if (force) {
+            if (!(await git.remotes()).length) return this.shareFlow(git);
+            const current = (await git.branches()).find(b => b.current);
+            if (!current) throw new Error('Check out a branch before force pushing.');
+            return this.pushRef(git, current.full, true, current);
+        }
+        const target = await this.historyTarget(git);
         const up = await git.upstream();
-        const flag = force ? ['--force-with-lease'] : [];
         let args;
         if (up)
-            args = ['push', ...flag];
+            args = ['push'];
         else {
             const remotes = await git.remotes();
             if (!remotes.length) {
                 await this.shareFlow(git);
                 return;
             }
-            args = ['push', '-u', ...flag, remotes.includes('origin') ? 'origin' : remotes[0], 'HEAD'];
+            const ref = (await git.run(['symbolic-ref', '--quiet', 'HEAD'])).trim();
+            const { remote, dest, verify, setUpstream } = await this.pushDestination(git, ref);
+            await verify();
+            args = ['push', ...(setUpstream ? ['-u'] : []), '--', remote, ref + ':' + dest];
         }
+        await target.verify();
         try {
             await this.syncing('push', () => git.run(args));
         }
         catch (e) {
-            if (force || !isPushRejected(e))
+            if (!up || !isPushRejected(e))
                 throw e;
             // JetBrains-style "Push Rejected": integrate the remote commits, then push again
             const cur = await git.currentBranch();
@@ -1238,7 +1357,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             const r = await vscode.window.showWarningMessage(`Push of '${cur.name}' was rejected: the remote has commits you don't have locally.`, { modal: true, detail: 'Update the branch with the remote changes, then push again?' }, ...(pref === 'rebase' ? [rebase, merge] : [merge, rebase]));
             if (!r)
                 this.cancel();
+            await target.verify();
+            if (await git.upstream() !== up) throw new Error('The upstream changed. Review it before updating.', { cause: e });
             await this.pull(git, r === rebase ? 'rebase' : 'merge');
+            if (this.git?.root !== git.root || (await git.currentBranch()).name !== cur.name || await git.upstream() !== up)
+                throw new Error('The branch or upstream changed. Review it before pushing.', { cause: e });
             await this.syncing('push', () => git.run(args));
         }
     }
@@ -1267,38 +1390,45 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
         return v.trim();
     }
     // ---------- branch / tag actions ----------
-    async branchAction(git: Git, action: string, b: BranchTarget) {
-        const name = b.name;
+    async branchAction(git: Git, action: string, b: BranchTarget, full?: string) {
+        const resolve = async () => {
+            const target = (await git.branches()).find(candidate => candidate.full === full);
+            if (!target || target.name !== b.name || target.remote !== b.remote || target.hash !== b.hash ||
+                target.current !== b.current || this.git?.root !== git.root)
+                throw new Error('The selected branch changed. Refresh the branch list and try again.');
+            return target;
+        };
+        const target = await resolve();
+        const name = target.full.slice((target.remote ? 'refs/remotes/' : 'refs/heads/').length);
         switch (action) {
             case 'checkout': {
-                if (b.remote) {
-                    const local = name.replace(/^[^/]+\//, '');
-                    const exists = await git.tryRun(['rev-parse', '--verify', '--quiet', 'refs/heads/' + local]);
-                    if (exists)
-                        await git.run(['checkout', local]);
-                    else
-                        await git.run(['checkout', '-b', local, '--track', name]);
-                }
+                // Plain checkout can silently restore a same-named file if a branch vanishes.
+                const local = b.remote ? name.replace(/^[^/]+\//, '') : name;
+                if (b.remote && !await git.tryRun(['show-ref', '--verify', 'refs/heads/' + local]))
+                    await git.run(['switch', '-c', local, '--track', '--', target.full]);
                 else
-                    await git.run(['checkout', name]);
+                    await git.run(['switch', '--no-guess', '--', local]);
                 break;
             }
             case 'newFrom': {
                 const n = await this.input(`New branch from ${name}`, '');
-                await git.run(['checkout', '-b', n, name]);
+                await resolve();
+                await git.run(['switch', '-c', n, '--', target.full]);
                 break;
             }
             case 'merge':
-                await this.mergeDialog(git, name);
+                await this.mergeDialog(git, target.name);
                 break;
             case 'rebase':
-                await git.run(['rebase', '--autostash', name]);
+                await git.run(['rebase', '--autostash', target.full]);
                 break;
             case 'delete': {
                 if (b.remote) {
                     const [remote, ...rest] = name.split('/');
                     await this.confirm(`Delete remote branch ${name}?`, 'Delete');
-                    await git.run(['push', remote, '--delete', rest.join('/')]);
+                    await resolve();
+                    const dest = 'refs/heads/' + rest.join('/');
+                    await git.run(['push', '--force-with-lease=' + dest + ':' + target.hash, '--', remote, ':' + dest]);
                 }
                 else {
                     try {
@@ -1306,6 +1436,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                     }
                     catch (e) {
                         await this.confirm(`${firstLine(errorMessage(e))}\n\nForce delete '${name}'?`, 'Force Delete');
+                        await resolve();
                         await git.run(['branch', '-D', name]);
                     }
                 }
@@ -1313,16 +1444,15 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
             }
             case 'rename': {
                 const n = await this.input(`Rename ${name} to`, name);
+                await resolve();
                 await git.run(['branch', '-m', name, n]);
                 break;
             }
             case 'push':
-                await git.run(['push', '-u', (await git.remotes())[0] || 'origin', name]);
-                break;
             case 'forcePush':
-                await this.confirm(`Force push (with lease) '${name}'?`, 'Force Push');
-                await git.run(['push', '--force-with-lease']);
-                break;
+                if (b.remote || (action === 'forcePush' && !target.current))
+                    throw new Error('Select a local branch to push. Force push requires the active branch.');
+                return this.pushRef(git, target.full, action === 'forcePush', target);
             case 'pull':
                 await this.pull(git);
                 break;
@@ -1330,23 +1460,31 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                 await git.run(['fetch', '--all', '--prune']);
                 break;
             case 'showLog':
-                this.filter = { ...this.filter, comparison: undefined, branch: name };
+                this.filter = { ...this.filter, comparison: undefined, branch: target.name };
                 this.limit = PAGE;
                 break;
         }
     }
     async tagAction(git: Git, action: string, name: string) {
+        const ref = 'refs/tags/' + name;
+        await git.run(['check-ref-format', ref]);
+        const resolve = () => git.tryRun(['show-ref', '--verify', '--hash', ref]);
+        const tag = await resolve();
+        if (!tag) throw new Error('The selected tag no longer exists. Refresh the tag list.');
         if (action === 'checkout')
-            await git.run(['checkout', '--detach', name]);
+            await git.run(['switch', '--detach', '--', tag.trim()]);
         else if (action === 'delete') {
             await this.confirm(`Delete tag ${name}?`, 'Delete');
-            await git.run(['tag', '-d', name]);
+            if (this.git?.root !== git.root || await resolve() !== tag)
+                throw new Error('The selected tag changed. Refresh the tag list.');
+            await git.run(['tag', '-d', '--', name]);
         }
         else if (action === 'push')
-            await git.run(['push', (await git.remotes())[0] || 'origin', name]);
+            await this.pushRef(git, ref);
     }
     // ---------- commit actions ----------
-    async rewriteGuard(git: Git, hashes: string[]) {
+    async rewriteGuard(git: Git, hashes: string[], check?: () => Promise<void>) {
+        const verify = check ?? (await this.historyTarget(git)).verify;
         const fp = (await git.run(['rev-list', '--first-parent', 'HEAD'])).split('\n').filter(Boolean);
         const idx = hashes.map(h => fp.indexOf(h));
         if (idx.some(i => i < 0))
@@ -1355,16 +1493,36 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
         const base = fp[oldest + 1] || '';
         if (await git.hasMerges(base))
             throw new Error('Range contains merge commits; cannot rewrite non-interactively.');
-        const up = await git.upstream();
-        if (up) {
-            const unpushed = await git.unpushed();
-            if (hashes.some(h => !unpushed.has(h))) {
-                await this.confirm('Some of these commits are already pushed. Rewriting them requires a force push. Continue?', 'Rewrite');
-            }
-        }
-        return { order: fp, baseOf: () => base };
+        // All selected commits descend from the oldest one. A new local branch
+        // may have no upstream yet still share that parent with a remote.
+        const published = await git.run(['for-each-ref', '--count=1', '--format=%(refname)',
+            '--contains=' + fp[oldest], 'refs/remotes']);
+        if (published || (await git.upstream() && await git.isAncestor(fp[oldest], '@{u}')))
+            await this.confirm('Some of these commits are already pushed. Updating a published branch after rewriting them may require a force push. Continue?', 'Rewrite');
+        await verify();
+        const range = await git.rangeFromBase(base);
+        const apply = async (entries: RebaseEntry[]) => {
+            await verify();
+            await git.rebaseTodo(base, entries);
+        };
+        return { range, apply };
+    }
+    // A rebase plan can still match every commit after checkout of a different
+    // branch at the same tip. Pin the branch as well as HEAD across all dialogs.
+    private async historyTarget(git: Git) {
+        const start = await git.currentBranch();
+        const verify = async () => {
+            const current = await git.currentBranch();
+            if (this.git?.root !== git.root || current.name !== start.name ||
+                current.detached !== start.detached || current.hash !== start.hash)
+                throw new Error('The repository, branch or commit changed. Review the current history and retry.');
+        };
+        return { hash: start.hash, verify };
     }
     async commitAction(git: Git, action: string, hashes: string[]) {
+        if (!Array.isArray(hashes) || !hashes.length ||
+            hashes.some(hash => typeof hash !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)))
+            throw new Error('Select one or more full commit IDs.');
         const h = hashes[0];
         const short = h.slice(0, 8);
         switch (action) {
@@ -1427,6 +1585,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                 return;
             }
             case 'reset': {
+                const target = await this.historyTarget(git);
                 const mode = await vscode.window.showQuickPick([
                     { label: 'Mixed', description: 'Keep working tree, unstage changes (default)', m: 'mixed' },
                     { label: 'Soft', description: 'Keep working tree and index', m: 'soft' },
@@ -1437,7 +1596,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                     return;
                 if (mode.m === 'hard')
                     await this.confirm(`Hard reset to ${short}? Uncommitted changes will be lost.`, 'Reset Hard');
-                await git.run(['reset', `--${mode.m}`, h]);
+                await target.verify();
+                await git.run(['reset', `--${mode.m}`, h, '--']);
                 return;
             }
             case 'revert':
@@ -1445,56 +1605,53 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                 await git.revert(hashes);
                 return;
             case 'undo': {
-                const head = (await git.run(['rev-parse', 'HEAD'])).trim();
-                if (head !== h)
+                const target = await this.historyTarget(git);
+                if (target.hash !== h)
                     throw new Error('Only the HEAD commit can be undone.');
-                const msg = (await git.run(['log', '-1', '--format=%B'])).trim();
+                const msg = (await git.run(['log', '-1', '--format=%B', h, '--'])).trim();
                 const up = await git.unpushed();
                 if (await git.upstream() && !up.has(h))
                     throw new Error('This commit is already pushed.');
                 await this.confirm(`Undo commit ${short}? Its changes stay staged.`, 'Undo Commit');
-                await git.run(['reset', '--soft', 'HEAD~1']);
+                await target.verify();
+                await git.run(['reset', '--soft', h + '^', '--']);
                 this.post({ type: 'setMessage', message: msg, force: true });
                 return;
             }
             case 'editMessage': {
-                const full = (await git.run(['log', '-1', '--format=%B', h])).trim();
+                const target = await this.historyTarget(git);
+                const full = (await git.run(['log', '-1', '--format=%B', h, '--'])).trim();
                 const res = await this.askModal('text', { title: 'Edit Commit Message', ok: 'Save', value: full, hint: short });
                 if (!res || !res.message.trim())
                     return;
-                const head = (await git.run(['rev-parse', 'HEAD'])).trim();
-                if (head === h) {
+                await target.verify();
+                if (target.hash === h) {
                     const up = await git.upstream();
                     if (up && !(await git.unpushed()).has(h))
                         await this.confirm('This commit is already pushed. Amending requires a force push. Continue?', 'Amend');
+                    await target.verify();
                     await git.run(['commit', '--amend', '--only', '--no-verify', '-m', res.message]);
                     return;
                 }
-                const g = await this.rewriteGuard(git, [h]);
-                const range = await git.rangeFromBase(g.baseOf());
-                await git.rebaseTodo(g.baseOf(), range.map(c => ({ action: 'pick', hash: c.hash, message: c.hash === h ? res.message : undefined })));
+                const { range, apply } = await this.rewriteGuard(git, [h], target.verify);
+                await apply(range.map(c => ({ action: 'pick', hash: c.hash, message: c.hash === h ? res.message : undefined })));
                 return;
             }
             case 'fixup':
             case 'squashInto': {
-                const g = await this.rewriteGuard(git, [h]);
-                const parent = (await git.run(['rev-parse', h + '^'])).trim();
-                const fp = g.order;
-                const pi = fp.indexOf(parent);
-                if (pi < 0)
-                    throw new Error('Parent is not on the current branch line.');
-                const base = fp[pi + 1] || '';
-                if (await git.hasMerges(base))
-                    throw new Error('Range contains merge commits.');
-                const range = await git.rangeFromBase(base);
+                const target = await this.historyTarget(git);
+                const parent = (await git.run(['rev-parse', '--verify', h + '^'])).trim();
+                const { range, apply } = await this.rewriteGuard(git, [h, parent], target.verify);
                 const kind = action === 'fixup' ? 'fixup' : 'squash';
                 let message;
                 if (kind === 'squash') {
                     const p = range.find(c => c.hash === parent)!, c = range.find(c => c.hash === h)!;
                     const res = await this.askModal('text', { title: 'Squash Into Parent', ok: 'Squash', value: `${p.body}\n\n${c.body}` });
-                    if (!res)
+                    if (!res || !res.message.trim())
                         return;
                     message = res.message;
+                } else {
+                    await this.confirm(`Fixup ${short} into ${parent.slice(0, 8)}? Only the parent commit message will be kept.`, 'Fixup');
                 }
                 const entries: RebaseEntry[] = [];
                 for (const c of range) {
@@ -1504,13 +1661,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                     if (c.hash === parent)
                         entries.push({ action: kind, hash: h, message });
                 }
-                await git.rebaseTodo(base, entries);
+                await apply(entries);
                 return;
             }
             case 'squash': {
-                const g = await this.rewriteGuard(git, hashes);
-                const base = g.baseOf();
-                const range = await git.rangeFromBase(base);
+                const { range, apply } = await this.rewriteGuard(git, hashes);
                 const sel = new Set(hashes);
                 const members = range.filter(c => sel.has(c.hash));
                 const res = await this.askModal('text', { title: `Squash ${members.length} Commits`, ok: 'Squash', value: members.map(c => c.body).join('\n\n') });
@@ -1526,22 +1681,19 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                     else if (!sel.has(c.hash))
                         entries.push({ action: 'pick', hash: c.hash });
                 }
-                await git.rebaseTodo(base, entries);
+                await apply(entries);
                 return;
             }
             case 'drop': {
+                const target = await this.historyTarget(git);
                 await this.confirm(`Drop ${hashes.length} commit(s)? Their changes are removed from this branch.`, 'Drop');
-                const g = await this.rewriteGuard(git, hashes);
-                const base = g.baseOf();
-                const range = await git.rangeFromBase(base);
+                const { range, apply } = await this.rewriteGuard(git, hashes, target.verify);
                 const sel = new Set(hashes);
-                await git.rebaseTodo(base, range.map(c => ({ action: sel.has(c.hash) ? 'drop' : 'pick', hash: c.hash })));
+                await apply(range.map(c => ({ action: sel.has(c.hash) ? 'drop' : 'pick', hash: c.hash })));
                 return;
             }
             case 'rebaseFrom': {
-                const g = await this.rewriteGuard(git, [h]);
-                const base = g.baseOf();
-                const range = await git.rangeFromBase(base);
+                const { range, apply } = await this.rewriteGuard(git, [h]);
                 const res = await this.askModal('rebase', { entries: range.map(c => ({ hash: c.hash, subject: c.subject, body: c.body, action: 'pick' as const })).reverse() });
                 if (!res)
                     return;
@@ -1550,19 +1702,19 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')
                 const first = entries.find(e => e.action !== 'drop');
                 if (first && (first.action === 'squash' || first.action === 'fixup'))
                     throw new Error('The oldest remaining commit cannot be squash/fixup.');
-                await git.rebaseTodo(base, entries);
+                await apply(entries);
                 return;
             }
             case 'pushUpTo': {
-                const up = await git.upstream();
-                const cur = await git.currentBranch();
-                const remote = up ? up.split('/')[0] : (await git.remotes())[0];
-                let branch = up ? up.split('/').slice(1).join('/') : cur.name;
-                if (!remote)
-                    throw new Error('No remote configured.');
-                const target = await this.input(`Push commits up to ${short} to ${remote}/…`, branch);
-                branch = target;
-                await git.run(['push', remote, `${h}:refs/heads/${branch}`]);
+                const head = await this.historyTarget(git);
+                const ref = (await git.tryRun(['symbolic-ref', '--quiet', 'HEAD']))?.trim();
+                const plan = ref ? await this.pushDestination(git, ref) : undefined;
+                const remote = plan?.remote ?? await this.pushRemote(git);
+                const branch = await this.input(`Push commits up to ${short} to ${remote}/…`, plan?.dest.slice('refs/heads/'.length) ?? '');
+                await git.run(['check-ref-format', 'refs/heads/' + branch]);
+                await plan?.verify();
+                await head.verify();
+                await this.syncing('push', () => git.run(['push', '--', remote, `${h}:refs/heads/${branch}`]));
                 return;
             }
             case 'newBranch': {

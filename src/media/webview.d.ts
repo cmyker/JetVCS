@@ -59,7 +59,9 @@ type HostMessage =
   | { type: 'reviewDone' | 'showLogTab' }
   | { type: 'branchFiles'; id: string; files?: ViewFile[]; error?: string }
   | { type: 'details'; id: number; root: string; details: CommitDetails | { error: string } }
-  | { type: 'setMessage'; message: string; amend?: boolean; force?: boolean; root?: string }
+  | { type: 'requestGeneration'; root: string }
+  | ({ type: 'setMessage'; message: string; amend?: boolean; force?: boolean } &
+      ({ root?: string; revision?: never; head?: never } | ({ root: string } & import('../lib/providerTypes').DraftTarget)))
   | { type: 'syncing'; progress: SyncProgress | null }
   | { type: 'generating'; on: boolean }
   | { type: 'modal'; id: number; kind: 'conflicts'; data: object }

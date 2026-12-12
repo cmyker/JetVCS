@@ -10,7 +10,7 @@ const options = { owner: login, name: 'new-project', remote: 'origin', isPrivate
 const html = 'https://github.com/developer/new-project';
 const repo = { clone_url: html + '.git', html_url: html };
 
-// All three boundaries are fakes. No credentials, Git processes or HTTP requests.
+// Simulate GitHub and all writes. Filesystem cases can read a disposable repository.
 function services(t, overrides = {}) {
     const calls = [], progress = [], notices = [], opened = [], requests = [];
     const session = { accessToken: token, account: { label: login } };
@@ -35,12 +35,13 @@ function services(t, overrides = {}) {
     };
     const state = { name: 'main', detached: false, hash: overrides.unborn ? '' : 'a'.repeat(40) };
     const git = {
-        root: '/projects/new project',
+        root: overrides.root || '/projects/new project',
         remotes: async () => overrides.remotes || [],
         currentBranch: async () => ({ ...state }),
         status: async () => overrides.files || [],
         runPaths: async (args, paths) => { calls.push({ args: [...args, '--', ...paths] }); },
         run: async (args, opts) => {
+            if (args[0] === '-C' && overrides.local) return overrides.local(...args);
             if (args[0] === 'check-ref-format') {
                 if (args[1].includes(' ')) throw new Error('Bad ref name');
                 return '';
@@ -177,6 +178,42 @@ test('a changing set of files invalidates initial commit confirmation', async t 
     await assert.rejects(share(), /changed/i);
     assert.deepEqual(calls.map(c => c.args[0]), ['remote']);
 });
+
+test('editing an existing file during initial share prevents committing and pushing new contents', async t => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { fixture } = require('./fixture');
+    const f = fixture();
+    t.after(f.cleanup);
+    const { share, calls } = services(t, { root: f.root, unborn: true, files: [{ path: 'tracked' }], confirm() {
+        fs.appendFileSync(path.join(f.root, 'tracked'), 'not approved');
+        return 'Commit and Push';
+    } });
+    await assert.rejects(share(), /changed/i);
+    assert.deepEqual(calls.map(c => c.args[0]), ['remote']);
+});
+
+for (const moved of [false, true]) {
+    test('initial share checks the staged submodule commit, moved = ' + moved, async t => {
+        const { fixture } = require('./fixture');
+        const f = fixture();
+        t.after(f.cleanup);
+        f.local('-c', 'protocol.file.allow=always', 'submodule', 'add', '--', f.local('remote', 'get-url', 'team'), 'vendor/sample');
+        const files = (await f.git.status()).filter(file => file.path === 'vendor/sample');
+        assert.equal(files[0].indexMode, '160000');
+        const { share, calls } = services(t, { root: f.root, local: f.local, unborn: true, files, confirm() {
+            if (moved) f.local('-C', 'vendor/sample', 'switch', '--detach', 'HEAD^');
+            return 'Commit and Push';
+        } });
+        if (moved) {
+            await assert.rejects(share(), /files changed/i);
+            assert.deepEqual(calls.map(c => c.args[0]), ['remote']);
+        } else {
+            assert.equal(await share(), true);
+            assert.deepEqual(calls.map(c => c.args[0]), ['remote', 'add', 'commit', 'push']);
+        }
+    });
+}
 
 test('failed push reports the error without showing a success message', async t => {
     const { share, notices, opened } = services(t, { pushError: new Error('Push rejected') });

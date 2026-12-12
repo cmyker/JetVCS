@@ -24,7 +24,7 @@ test('the extension entry point and classic webview scripts load from the TypeSc
     const pkg = require('../package.json');
     assert.equal(pkg.main, './dist/lib/extension.js');
     assert.ok(fs.existsSync(path.resolve(__dirname, '..', pkg.main)));
-    const scripts = ['logFilters', 'commitReview', 'main', 'merge'];
+    const scripts = ['logFilters', 'draft', 'commitReview', 'main', 'merge'];
     for (const name of scripts) {
         const file = path.resolve(__dirname, '../dist/media', name + '.js');
         const js = fs.readFileSync(file, 'utf8');

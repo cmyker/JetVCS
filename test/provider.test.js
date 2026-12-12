@@ -250,6 +250,197 @@ test('the repository selector uses the requested path even when workspace folder
     assert.equal(provider.git.root, other.root);
 });
 
+test('checkout of a vanished branch cannot restore the namesake file from the index', async t => {
+    const { git, local, send, editorState, errors } = workspace(t);
+    local('branch', 'tracked');
+    const branch = (await git.branches()).find(b => b.name === 'tracked');
+    local('branch', '-d', 'tracked');
+    const before = editorState();
+    await send({ type: 'branchAction', action: 'checkout', branch, full: branch.full }, 'log');
+    assert.deepEqual(editorState(), before);
+    assert.match(errors[0], /branch/i);
+});
+
+test('checkout selects the local branch even when a tag has the same name', async t => {
+    const { git, local, send, errors } = workspace(t);
+    local('tag', 'main');
+    const branch = (await git.branches()).find(b => b.full === 'refs/heads/main');
+    await send({ type: 'branchAction', action: 'checkout', branch, full: branch.full }, 'log');
+    assert.deepEqual(errors, []);
+    assert.equal(local('symbolic-ref', 'HEAD'), 'refs/heads/main');
+});
+
+test('remote checkout creates a tracking branch and reuses it on subsequent checkouts', async t => {
+    const { git, local, send, errors } = workspace(t);
+    const branch = (await git.branches()).find(b => b.full === 'refs/remotes/team/release');
+    for (let i = 0; i < 2; i++) {
+        await send({ type: 'branchAction', action: 'checkout', branch, full: branch.full }, 'log');
+        assert.deepEqual(errors, []);
+        assert.equal(local('symbolic-ref', 'HEAD'), 'refs/heads/release');
+        assert.equal(await git.upstream(), 'team/release');
+        local('switch', 'feature');
+    }
+});
+
+test('a pinned merge keeps the branch name in the default merge message', async t => {
+    const { git, provider, local, tip } = workspace(t);
+    local('restore', '--staged', '--worktree', 'tracked');
+    local('fetch', 'team');
+    local('branch', '-f', 'main', tip);
+    provider.askModal = async () => ({ branch: 'main', mode: 'no-ff' });
+    await provider.mergeDialog(git, 'main');
+    assert.match(local('log', '-1', '--format=%s'), /\bmain\b/);
+    assert.equal(local('rev-parse', 'HEAD^2'), tip);
+});
+
+test('merge refuses a source that advanced while the dialog was open', async t => {
+    const { git, provider, editorState, local, tip } = workspace(t);
+    local('fetch', 'team');
+    const before = editorState();
+    provider.askModal = async () => {
+        local('branch', '-f', 'main', tip);
+        return { branch: 'main', mode: 'ff-only' };
+    };
+    await assert.rejects(provider.mergeDialog(git, 'main'), /changed/);
+    assert.deepEqual(editorState(), before);
+});
+
+function publishingWorkspace(t) {
+    const f = workspace(t);
+    const backup = path.join(f.dir, 'backup.git');
+    f.local('init', '--bare', backup);
+    f.local('remote', 'add', 'backup', backup);
+    f.upstream('switch', '-c', 'remote-work');
+    f.local('fetch', 'team');
+    const next = f.local('commit-tree', 'main^{tree}', '-p', f.tip, '-m', 'For review');
+    f.local('branch', '-f', 'main', next);
+    const push = async (name = 'main', action = 'push') => {
+        const branch = (await f.git.branches()).find(b => b.full === 'refs/heads/' + name);
+        await f.send({ type: 'branchAction', action, branch, full: branch.full }, 'log');
+    };
+    const backupRefs = () => f.local('--git-dir=' + backup, 'for-each-ref', '--format=%(refname)');
+    return { ...f, next, push, backupRefs };
+}
+
+for (const override of [false, true]) {
+    test('branch push preserves upstream and targets ' + (override ? 'pushRemote' : 'the configured remote branch'), async t => {
+        const { local, upstream, push, backupRefs, prompts, errors, next, tip } = publishingWorkspace(t);
+        if (override) local('config', 'branch.main.pushRemote', 'backup');
+        await push();
+        assert.deepEqual(errors, []);
+        assert.equal(backupRefs(), override ? 'refs/heads/main' : '');
+        assert.equal(upstream('rev-parse', 'release'), override ? tip : next);
+        assert.equal(local('rev-parse', '--symbolic-full-name', 'main@{upstream}'), 'refs/remotes/team/release');
+        assert.match(prompts[0], override ? /backup\/main/ : /team\/release/);
+    });
+}
+
+test('cancelling the branch or tag remote picker publishes nothing', async t => {
+    const { local, push, send, upstream, backupRefs, errors } = publishingWorkspace(t);
+    const before = upstream('show-ref');
+    vscode.window.showQuickPick = async () => undefined;
+    local('tag', 'test-tag');
+    await push('feature');
+    await send({ type: 'tagAction', action: 'push', name: 'test-tag' }, 'log');
+    assert.deepEqual(errors, []);
+    assert.equal(backupRefs(), '');
+    assert.equal(upstream('show-ref'), before);
+    assert.equal(local('for-each-ref', '--format=%(upstream)', 'refs/heads/feature'), '');
+});
+
+test('push refuses a branch that moved while the destination was being confirmed', async t => {
+    const { local, push, upstream, backupRefs, errors, tip } = publishingWorkspace(t);
+    vscode.window.showWarningMessage = (_msg, _options, ok) => {
+        local('branch', '-f', 'main', tip);
+        return ok;
+    };
+    await push();
+    assert.match(errors[0], /changed/);
+    assert.equal(backupRefs(), '');
+    assert.equal(upstream('rev-parse', 'release'), tip);
+});
+
+test('Push up to Commit chooses a destination for an untracked branch with multiple remotes', async t => {
+    const { provider, git, upstream, backupRefs, original } = publishingWorkspace(t);
+    vscode.window.showQuickPick = async () => 'team';
+    vscode.window.showInputBox = async () => 'review';
+    await provider.commitAction(git, 'pushUpTo', [original]);
+    assert.equal(backupRefs(), '');
+    assert.equal(upstream('rev-parse', 'refs/heads/review'), original);
+});
+
+test('tag checkout refuses a missing tag even if a branch still matches its name', async t => {
+    const { local, send, errors } = workspace(t);
+    await send({ type: 'tagAction', action: 'checkout', name: 'main' }, 'log');
+    assert.match(errors[0], /tag|reference/i);
+    assert.equal(local('symbolic-ref', 'HEAD'), 'refs/heads/feature');
+});
+
+test('force delete preserves commits added while its confirmation was open', async t => {
+    const { local, git, send, errors } = workspace(t);
+    const commit = parent => local('commit-tree', 'main^{tree}', '-p', parent, '-m', 'Local work');
+    const first = commit('main'), second = commit(first);
+    local('branch', 'topic', first);
+    const branch = (await git.branches()).find(b => b.name === 'topic');
+    vscode.window.showWarningMessage = (_msg, _options, ok) => {
+        local('branch', '-f', 'topic', second);
+        return ok;
+    };
+    await send({ type: 'branchAction', action: 'delete', branch, full: branch.full }, 'log');
+    assert.match(errors[0], /changed/);
+    assert.equal(local('rev-parse', 'refs/heads/topic'), second);
+});
+
+for (const fetched of [false, true]) {
+    test('force push pins the remote tip before confirmation, concurrent fetch = ' + fetched, async t => {
+        const { local, upstream, push, tip, original, errors } = publishingWorkspace(t);
+        local('branch', '--set-upstream-to=team/release');
+        let expected = original;
+        vscode.window.showWarningMessage = (_msg, _options, ok) => {
+            if (fetched) {
+                expected = upstream('commit-tree', 'release^{tree}', '-p', tip, '-m', 'Someone else’s change');
+                upstream('update-ref', 'refs/heads/release', expected, tip);
+                local('fetch', 'team');
+            }
+            return ok;
+        };
+        await push('feature', 'forcePush');
+        assert.equal(upstream('rev-parse', 'refs/heads/release'), expected);
+        assert.equal(errors.length, fetched ? 1 : 0);
+    });
+}
+
+test('amend and push also confirms and pins the destination before a background fetch', async t => {
+    const { local, upstream, git, provider, tip } = publishingWorkspace(t);
+    local('branch', '--set-upstream-to=team/release');
+    local('config', 'push.default', 'upstream');
+    const next = upstream('commit-tree', 'release^{tree}', '-p', tip, '-m', 'Concurrent update');
+    const prompts = [];
+    vscode.window.showWarningMessage = (msg, _options, ok) => {
+        prompts.push(msg);
+        upstream('update-ref', 'refs/heads/release', next, tip);
+        local('fetch', 'team');
+        return ok;
+    };
+    await assert.rejects(provider.push(git, true), /rejected|stale info/);
+    assert.match(prompts[0], /Force Push.*team\/release/);
+    assert.equal(upstream('rev-parse', 'release'), next);
+});
+
+test('a checkout during push rejection cannot pull into a different branch', async t => {
+    const { local, git, provider, original } = workspace(t);
+    local('branch', '--set-upstream-to=team/release');
+    local('config', 'push.default', 'upstream');
+    vscode.workspace.getConfiguration = () => ({ get: (_key, value) => value, inspect() {} });
+    vscode.window.showWarningMessage = () => {
+        local('switch', 'main');
+        return 'Merge';
+    };
+    await assert.rejects(provider.push(git, false), /changed/);
+    assert.equal(local('rev-parse', 'refs/heads/main'), original);
+    assert.equal(local('rev-parse', 'refs/heads/feature'), original);
+});
+
 test('Share toolbar enters the guarded GitHub flow exactly once', async t => {
     const { send, provider, errors } = workspace(t);
     let attempts = 0;
