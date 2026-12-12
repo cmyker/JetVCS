@@ -5,3 +5,4 @@ node_modules/
 coverage/
 .eslintcache
 .claude/settings.local.json
+dist/

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: Lint, test and package (Node ${{ matrix.node }})
+    name: Lint, compile, test and package (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:

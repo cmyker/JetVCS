@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./fixture');
 const vscode = require('./vscode');
-const { RevFileSystem } = require('../lib/provider');
+const { RevFileSystem } = require('../dist/lib/provider');
 
 Object.assign(vscode, {
     EventEmitter: class {},

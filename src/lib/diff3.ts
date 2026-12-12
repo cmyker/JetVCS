@@ -1,13 +1,18 @@
-"use strict";
 // Line diff (Myers) and three-way merge used by the merge tool.
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.diffLines = diffLines;
-exports.merge3 = merge3;
-exports.splitText = splitText;
-exports.mapRange = mapRange;
+export interface Hunk {
+    aStart: number;
+    aEnd: number;
+    bStart: number;
+    bEnd: number;
+}
+
+export type MergeChunk =
+    | { type: 'equal'; lines: string[] }
+    | { type: 'change'; kind: 'ours' | 'theirs' | 'both' | 'conflict'; base: string[]; ours: string[]; theirs: string[] };
+
 const MAX_D = 4000;
 /** Hunks that turn `a` into `b`, in ascending order. */
-function diffLines(a, b) {
+export function diffLines(a: readonly string[], b: readonly string[]): Hunk[] {
     let pre = 0;
     while (pre < a.length && pre < b.length && a[pre] === b[pre])
         pre++;
@@ -47,7 +52,7 @@ function diffLines(a, b) {
     let x = n, y = m;
     for (let d = trace.length - 1; d >= 0; d--) {
         const t = trace[d];
-        const at = (k) => (k < -d || k > d ? -1 : t[k + d]);
+        const at = (k: number) => (k < -d || k > d ? -1 : t[k + d]);
         const k = x - y;
         const prevK = (k === -d || (k !== d && at(k - 1) < at(k + 1))) ? k + 1 : k - 1;
         const prevX = d === 0 ? 0 : at(prevK), prevY = d === 0 ? 0 : prevX - prevK;
@@ -71,12 +76,12 @@ function diffLines(a, b) {
     return hunks;
 }
 /** Splits `base`/`ours`/`theirs` into stable runs and change regions (like diff3). */
-function merge3(base, ours, theirs) {
+export function merge3(base: readonly string[], ours: readonly string[], theirs: readonly string[]): MergeChunk[] {
     const all = [
         ...diffLines(base, ours).map(h => ({ ...h, side: 0 })),
         ...diffLines(base, theirs).map(h => ({ ...h, side: 1 }))
     ].sort((p, q) => p.aStart - q.aStart || p.aEnd - q.aEnd);
-    const out = [];
+    const out: MergeChunk[] = [];
     let pos = 0, i = 0;
     while (i < all.length) {
         const group = [all[i++]];
@@ -88,7 +93,7 @@ function merge3(base, ours, theirs) {
         }
         if (start > pos)
             out.push({ type: 'equal', lines: base.slice(pos, start) });
-        const side = (s, lines) => {
+        const side = (s: 0 | 1, lines: readonly string[]) => {
             const hs = group.filter(g => g.side === s);
             if (!hs.length)
                 return base.slice(start, end);
@@ -106,7 +111,7 @@ function merge3(base, ours, theirs) {
             differences.every(h => h.aStart === h.bStart && h.aEnd === h.bEnd);
         if (differences.length && (start === end || aligned)) {
             let offset = 0;
-            const shared = until => {
+            const shared = (until: number) => {
                 if (offset >= until) return;
                 const lines = o.slice(offset, until);
                 // Shared insertions are changes too. Undo must leave the base
@@ -132,8 +137,8 @@ function merge3(base, ours, theirs) {
         out.push({ type: 'equal', lines: base.slice(pos) });
     return out;
 }
-function same(a, b) { return a.length === b.length && a.every((x, i) => x === b[i]); }
-function splitText(s) {
+function same(a: readonly string[], b: readonly string[]) { return a.length === b.length && a.every((x, i) => x === b[i]); }
+export function splitText(s: string) {
     const eol = /\r\n/.test(s) ? '\r\n' : '\n';
     if (!s)
         return { lines: [], eol, finalNewline: false };
@@ -147,11 +152,11 @@ function splitText(s) {
  * Maps the line range [a, b) of one side of `hunks` (from diffLines(A, B)) onto the other side.
  * `touched` is true when a hunk changes lines inside the range (or inserts/deletes within it).
  */
-function mapRange(hunks, a, b, from) {
-    const S = (h) => from === 'B' ? h.bStart : h.aStart, E = (h) => from === 'B' ? h.bEnd : h.aEnd;
-    const S2 = (h) => from === 'B' ? h.aStart : h.bStart, E2 = (h) => from === 'B' ? h.aEnd : h.bEnd;
+export function mapRange(hunks: readonly Hunk[], a: number, b: number, from: 'A' | 'B') {
+    const S = (h: Hunk) => from === 'B' ? h.bStart : h.aStart, E = (h: Hunk) => from === 'B' ? h.bEnd : h.aEnd;
+    const S2 = (h: Hunk) => from === 'B' ? h.aStart : h.bStart, E2 = (h: Hunk) => from === 'B' ? h.aEnd : h.bEnd;
     const touched = b > a && hunks.some(h => S(h) < b && E(h) > a);
-    const map = (p, end) => {
+    const map = (p: number, end: boolean) => {
         let off = 0;
         for (const h of hunks) {
             // An insertion exactly at the start comes before the selection.

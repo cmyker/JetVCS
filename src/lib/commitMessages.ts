@@ -1,8 +1,8 @@
-'use strict';
+import type { Git } from './git';
 
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-async function commitMessages(git, hashes) {
+export async function commitMessages(git: Pick<Git, 'run'>, hashes: string[]) {
     if (!Array.isArray(hashes) || hashes.some(h => typeof h !== 'string' || !objectId.test(h)))
         throw new Error('Expected full commit IDs.');
     if (!hashes.length) return [];
@@ -18,5 +18,3 @@ async function commitMessages(git, hashes) {
         return { hash, body: fields[2 * i + 1].replace(/\r?\n$/, '') };
     });
 }
-
-module.exports = { commitMessages };

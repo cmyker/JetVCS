@@ -1,13 +1,20 @@
-'use strict';
+import type { FileChange, Git } from './git';
+
+type Reader = Pick<Git, 'run'>;
+interface CommitRange {
+    hash: string;
+    parent: string;
+}
+export interface CommitRangeFile extends CommitRange, FileChange {}
 
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // Adjacent rows in a filtered log can be many commits apart. Only combine
 // actual first-parent chains, stopping at forks so shared history appears once.
-async function selectedRanges(git, hashes) {
+async function selectedRanges(git: Reader, hashes: string[]): Promise<CommitRange[]> {
     const output = await git.run(['rev-list', '--parents', '--no-walk=unsorted', '--stdin'],
         { input: hashes.join('\n') + '\n' });
-    const parents = new Map(), children = new Map();
+    const parents = new Map<string, string | undefined>(), children = new Map<string, number>();
     for (const line of output.trim().split('\n')) {
         const [hash, parent] = line.split(' ');
         parents.set(hash, parent);
@@ -18,7 +25,7 @@ async function selectedRanges(git, hashes) {
         if (!parents.has(hash)) throw new Error('A selected commit is unavailable.');
         if (children.get(hash) === 1) continue;
         let parent = parents.get(hash);
-        while (parents.has(parent) && children.get(parent) === 1) parent = parents.get(parent);
+        while (parent && parents.has(parent) && children.get(parent) === 1) parent = parents.get(parent);
         ranges.push({ hash, parent: parent || 'EMPTY' });
     }
     return ranges;
@@ -27,7 +34,7 @@ async function selectedRanges(git, hashes) {
 // Read all tree pairs in one diff-tree invocation, even for a sparse selection.
 // Each pair starts with a newline-terminated header. Only look for it at a
 // status boundary, because file names can also contain newlines and tabs.
-async function diffRanges(git, ranges) {
+async function diffRanges(git: Reader, ranges: CommitRange[]): Promise<CommitRangeFile[]> {
     const refs = [...new Set(ranges.flatMap(r => [r.parent, r.hash]))].filter(ref => ref !== 'EMPTY');
     const output = await git.run(['cat-file', '--batch-check=%(objectname)'],
         { input: refs.map(ref => ref + '^{tree}\n').join('') });
@@ -45,7 +52,7 @@ async function diffRanges(git, ranges) {
     let range = -1;
     for (let i = 0; i < fields.length; i++) {
         const lines = fields[i].split('\n');
-        const status = lines.pop()[0];
+        const status = lines.pop()?.[0];
         for (const header of lines) {
             if (header !== pairs[++range]) throw new Error('Unexpected Git tree comparison.');
         }
@@ -59,12 +66,10 @@ async function diffRanges(git, ranges) {
 
 /** Net changes for each selected chain. Keep disconnected edits of the same
  * path distinct so opening a diff never includes an intervening commit. */
-async function commitRangeFiles(git, hashes) {
+export async function commitRangeFiles(git: Reader, hashes: string[]) {
     if (!Array.isArray(hashes) || hashes.some(h => typeof h !== 'string' || !objectId.test(h)))
         throw new Error('Expected full commit IDs.');
     if (!hashes.length) return [];
     const ranges = await selectedRanges(git, [...new Set(hashes)]);
     return diffRanges(git, ranges);
 }
-
-module.exports = { commitRangeFiles };

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./fixture');
-const { reviewPatch, applyReviewHunk, setReviewInclusion } = require('../lib/commitReview');
+const { reviewPatch, applyReviewHunk, setReviewInclusion } = require('../dist/lib/commitReview');
 
 test('include, exclude and roll back individual edits in a partially staged file', async t => {
     const f = fixture();
@@ -49,7 +49,7 @@ test('preview new, binary, oversized and missing files', async t => {
 test('diff snapshots follow staging, renames, deletions and replacement files', async t => {
     const f = fixture();
     t.after(f.cleanup);
-    const { reviewEntry } = require('../lib/commitReview');
+    const { reviewEntry } = require('../dist/lib/commitReview');
     const read = async oid => (await f.git.runBuffer(['cat-file', 'blob', oid])).toString();
     const staged = await reviewEntry(f.git, 'tracked', true);
     assert.equal(await read(staged.headBlob), 'original\n');

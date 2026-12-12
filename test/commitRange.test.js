@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./fixture');
-const { commitRangeFiles } = require('../lib/commitRange');
+const { commitRangeFiles } = require('../dist/lib/commitRange');
 
 function setup(t) {
     const f = fixture();

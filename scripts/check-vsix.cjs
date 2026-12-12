@@ -22,10 +22,14 @@ async function main() {
         'extension/readme.md', 'extension/changelog.md'].map(name => [name, null]));
     const ship = file => expected.set('extension/' + file, fs.readFileSync(file));
     ship('LICENSE.txt');
-    for (const dir of ['lib', 'media']) {
-        for (const file of fs.readdirSync(dir)) {
-            if (/\.(js|css|png|svg)$/.test(file)) ship(dir + '/' + file);
-        }
+    // Derive the allowlist from source, never from dist. A deleted or renamed
+    // source must not leave a stale script in a package built from a working tree.
+    for (const file of fs.readdirSync('src', { recursive: true })) {
+        if (file.endsWith('.ts') && !file.endsWith('.d.ts'))
+            ship('dist/' + file.replaceAll('\\', '/').replace(/\.ts$/, '.js'));
+    }
+    for (const file of fs.readdirSync('media')) {
+        if (/\.(css|png|svg)$/.test(file)) ship('media/' + file);
     }
     for (const file of ['dist/codicon.css', 'dist/codicon.ttf', 'LICENSE', 'LICENSE-CODE']) {
         ship('node_modules/@vscode/codicons/' + file);
@@ -34,7 +38,7 @@ async function main() {
     await checkPackage(zip, expected);
     const manifest = JSON.parse(await zip.file('extension/package.json').async('string'));
     const source = require('../package.json');
-    for (const key of ['publisher', 'name', 'main', 'version']) {
+    for (const key of ['publisher', 'name', 'main', 'version', 'description']) {
         if (manifest[key] !== source[key]) throw new Error('Incorrect packaged ' + key);
     }
     console.log('Verified ' + expected.size + ' VSIX files for ' + manifest.name + ' ' + manifest.version);

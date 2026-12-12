@@ -1,21 +1,29 @@
 # JetVCS architecture
 
-JetVCS runs as JavaScript in the VS Code extension host. Git comes from the user's environment. There is no compilation step, local server or application database. The Log, Commit, sidebar and merge editor are HTML webviews. They exchange messages with the host and use VS Code theme variables and the bundled Codicons font.
+JetVCS uses strict TypeScript for the extension host and all four webview scripts. Git comes from the user's environment. There is no local server or application database.
+
+## From TypeScript to VS Code
+
+- `npm run build` compiles `src/` into `dist/` using the pinned TypeScript compiler and [tsconfig.json](../tsconfig.json). Type errors stop emission. Source maps support local debugging.
+- VS Code loads `dist/lib/extension.js` as a CommonJS module. The Git sequence editor runs as a separate Node process next to the compiled Git module.
+- The webviews load classic browser scripts from `dist/media/` and CSS and icons from `media/`. Keep imports in browser scripts type-only via `import('…')` type queries. A runtime import would introduce a module loader that the webview does not have.
+- [Provider types](../src/lib/providerTypes.d.ts) and [webview declarations](../src/media/webview.d.ts) describe the messages and state shared by the two sides. Validate incoming messages and Git state at runtime even when TypeScript accepts a payload.
+- The package check derives its script list from the TypeScript sources. It rejects missing or unexpected output, including obsolete compiled files. Source maps, TypeScript, tests and build tools stay out of the VSIX.
 
 ## Find a workflow
 
 | Responsibility | Implementation | Start testing in |
 | --- | --- | --- |
-| Commands, view registration, compatibility aliases and workspace selection | `lib/extension.js` | `test/extension.test.js` |
-| Refresh, dispatch, repository selection, dialogs and progress | `lib/provider.js`, `media/main.js` | `test/views.test.js`, `test/provider.test.js` |
-| Git processes, log, status, paths, operations and rebase plans | `lib/git.js`, `lib/seqeditor.js` | `test/git.test.js` |
-| Commit graph, filters and multi-commit inspection | `lib/graph.js`, `media/logFilters.js`, `lib/commitRange.js`, `lib/commitMessages.js` | `test/graph.test.js`, `test/logFilters.test.js`, `test/commitRange.test.js` |
-| Branch comparison and read-only revision URIs | `lib/git.js`, `RevFileSystem` in `lib/provider.js` | `test/branchDiff.test.js`, `test/revisions.test.js` |
-| Inactive branch updates | `lib/updateBranch.js`, `lib/updateSelected.js` | `test/updateBranch.test.js`, `test/updateSelected.test.js` |
-| Whole-file and hunk actions | `lib/commitReview.js`, `media/commitReview.js` | `test/commitReview.test.js`, `test/commitReviewSafety.test.js` |
-| Conflicts and line mapping | `lib/mergetool.js`, `lib/diff3.js`, `lib/editorSafety.js`, `media/merge.js` | `test/mergeEditor.test.js`, `test/diff3.test.js` |
-| Commit suggestions and GitHub sharing | `lib/message.js`, `lib/github.js`, `lib/provider.js` | `test/message.test.js`, `test/github.test.js` |
-| Packaged UI, real VS Code commands and native diffs | `package.json` and `media/` | `test/run-vscode.js` |
+| Commands, view registration, compatibility aliases and workspace selection | `src/lib/extension.ts` | `test/extension.test.js` |
+| Refresh, dispatch, repository selection, dialogs and progress | `src/lib/provider.ts`, `src/media/main.ts` | `test/views.test.js`, `test/provider.test.js` |
+| Git processes, log, status, paths, operations and rebase plans | `src/lib/git.ts`, `src/lib/seqeditor.ts` | `test/git.test.js` |
+| Commit graph, filters and multi-commit inspection | `src/lib/graph.ts`, `src/media/logFilters.ts`, `src/lib/commitRange.ts`, `src/lib/commitMessages.ts` | `test/graph.test.js`, `test/logFilters.test.js`, `test/commitRange.test.js` |
+| Branch comparison and read-only revision URIs | `src/lib/git.ts`, `RevFileSystem` in `src/lib/provider.ts` | `test/branchDiff.test.js`, `test/revisions.test.js` |
+| Inactive branch updates | `src/lib/updateBranch.ts`, `src/lib/updateSelected.ts` | `test/updateBranch.test.js`, `test/updateSelected.test.js` |
+| Whole-file and hunk actions | `src/lib/commitReview.ts`, `src/media/commitReview.ts` | `test/commitReview.test.js`, `test/commitReviewSafety.test.js` |
+| Conflicts and line mapping | `src/lib/mergetool.ts`, `src/lib/diff3.ts`, `src/lib/editorSafety.ts`, `src/media/merge.ts` | `test/mergeEditor.test.js`, `test/diff3.test.js` |
+| Commit suggestions and GitHub sharing | `src/lib/message.ts`, `src/lib/github.ts`, `src/lib/provider.ts` | `test/message.test.js`, `test/github.test.js` |
+| Packaged UI, real VS Code commands and native diffs | `package.json`, `src/media/` and `media/` | `test/run-vscode.js` |
 | Automated checks | `eslint.config.mjs`, `scripts/`, `.githooks/` | `test/hooks.test.js`, `test/package.test.js` |
 
 ## From a checkbox to Git

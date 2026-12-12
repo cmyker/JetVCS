@@ -2,28 +2,42 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
-  const REVIEW = document.getElementById('app').dataset.mode === 'commit';
-  const SIDE = document.getElementById('app').dataset.mode === 'side';
-  const ui = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', reviewView: saved.reviewView || 'tree', reviewRatio: saved.reviewRatio || 0.32, compareView: saved.compareView || 'tree', treeClosed: Object.create(null), showAll: {} };
+  const app = document.getElementById('app')!;
+  const REVIEW = app.dataset.mode === 'commit';
+  const SIDE = app.dataset.mode === 'side';
+  const ui: PanelUI = { tab: saved.tab || (SIDE ? 'commit' : 'log'), message: saved.message || '', amend: false, wBranches: saved.wBranches || 200, wDetails: saved.wDetails || 360, hideBranches: !!saved.hideBranches, bodyOpen: false, dRatio: saved.dRatio || 0.75, showBranches: false, branchFilter: '', collapsed: saved.collapsed || {}, fileView: saved.fileView || 'list', chgView: saved.chgView || 'list', reviewView: saved.reviewView || 'tree', reviewRatio: saved.reviewRatio || 0.32, compareView: saved.compareView || 'tree', treeClosed: Object.create(null), showAll: {} };
   let lastSig = '';
-  let branchPicks = null; // null follows the Log branch filter
-  let branchRoot;
-  let fileComparison = null;
-  let S = null;            // last state from extension
-  let syncProgress = null;
-  let selected = [];       // selected commit hashes (display order)
-  let anchor = null;
-  let details = null, detailRequest = 0;
-  let selFile = null;
-  let selChg = null;       // selected row in the commit tab: 'merge:path' | 'staged:path' | 'changes:path'
+  let branchPicks: string[] | null = null; // null follows the Log branch filter
+  let branchRoot: string | undefined;
+  type IndexedFile = ViewFile & { index: number };
+  interface FileComparison {
+    root: string;
+    refs: string[];
+    mode: 'changes' | 'tips';
+    id: string;
+    selected: number | null;
+    files?: IndexedFile[] | null;
+    error?: string | null;
+    closed: Toggles;
+    filteredClosed: Toggles;
+  }
+  let fileComparison: FileComparison | null = null;
+  let active: CommitState | undefined; // common state in both panels
+  let logState: LogState | undefined; // log-specific fields are only sent to the log and sidebar
+  let syncProgress: SyncProgress | null = null;
+  let selected: string[] = [];       // selected commit hashes (display order)
+  let anchor: string | null = null;
+  let details: CommitDetails | { error: string } | null = null, detailRequest = 0;
+  let selFile: DetailFile | null = null;
+  let selChg: string | null = null;       // selected row in the commit tab: 'merge:path' | 'staged:path' | 'changes:path'
   let lastRowsScroll = 0;
   const COLORS = ['#4e9bf5', '#e5a04b', '#b072d1', '#58b86c', '#e5646a', '#2bb5b8', '#d1c24a', '#d96fa5', '#8c8cf0', '#7cb342'];
   const LANE_W = 14, RH = 24;
 
   // ----- utility -----
   // ----- file type chips: short label + language color (GitHub linguist-like) -----
-  const FT = {};
-  const ft = (exts, label, color) => exts.split(' ').forEach(x => { FT[x] = [label, color]; });
+  const FT: Record<string, [string, string]> = {};
+  const ft = (exts: string, label: string, color: string) => exts.split(' ').forEach(x => { FT[x] = [label, color]; });
   ft('ts mts cts', 'TS', '#3178c6'); ft('tsx', 'TSX', '#3178c6'); ft('d.ts', 'DTS', '#3178c6');
   ft('js mjs cjs', 'JS', '#e8d44d'); ft('jsx', 'JSX', '#61dafb');
   ft('json jsonc json5', '{}', '#cbcb41'); ft('md mdx markdown', 'MD', '#519aba'); ft('rst txt', 'TXT', '#9da5b4');
@@ -43,10 +57,10 @@
   ft('ttf otf woff woff2', 'FNT', '#ef5350'); ft('sql', 'SQL', '#e38c00'); ft('prisma', 'PRS', '#5a67d8');
   ft('graphql gql', 'GQL', '#e10098'); ft('proto', 'PB', '#4a90d9'); ft('tf hcl', 'TF', '#7b42bc');
   ft('lock', 'LOCK', '#8a8a8a'); ft('log', 'LOG', '#8a8a8a'); ft('csv tsv', 'CSV', '#237346'); ft('xlsx xls', 'XLS', '#1d6f42');
-  const FT_NAMES = { dockerfile: ['DOCK', '#2496ed'], makefile: ['MAKE', '#427819'], license: ['LIC', '#d0b344'], '.gitignore': ['GIT', '#f05032'],
+  const FT_NAMES: Record<string, [string, string]> = { dockerfile: ['DOCK', '#2496ed'], makefile: ['MAKE', '#427819'], license: ['LIC', '#d0b344'], '.gitignore': ['GIT', '#f05032'],
     '.gitattributes': ['GIT', '#f05032'], '.gitmodules': ['GIT', '#f05032'], '.editorconfig': ['CFG', '#d1dbe0'], '.npmrc': ['NPM', '#cb3837'],
     '.vscodeignore': ['VSC', '#007acc'], '.prettierrc': ['PRT', '#56b3b4'], '.eslintrc': ['ESL', '#4b32c3'], 'package.json': ['NPM', '#cb3837'], 'package-lock.json': ['NPM', '#cb3837'] };
-  function fileType(p) {
+  function fileType(p: string) {
     const name = p.slice(p.lastIndexOf('/') + 1).toLowerCase();
     if (FT_NAMES[name]) return FT_NAMES[name];
     if (/^dockerfile|\.dockerfile$/.test(name)) return FT_NAMES.dockerfile;
@@ -60,51 +74,93 @@
     let hsh = 0; for (const ch of ext) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
     return [ext.slice(0, 4).toUpperCase(), COLORS[Math.abs(hsh) % COLORS.length]];
   }
-  function fileChip(p) {
+  function fileChip(p: string) {
     const [label, color] = fileType(p);
     return h('span', { class: 'fic', style: `--fc:${color}`, title: label ? label + ' file' : 'File' }, label || '·');
   }
 
   const save = () => vscode.setState({ tab: ui.tab, message: ui.message, wBranches: ui.wBranches, wDetails: ui.wDetails, hideBranches: ui.hideBranches, dRatio: ui.dRatio, collapsed: ui.collapsed, fileView: ui.fileView, chgView: ui.chgView, reviewView: ui.reviewView, reviewRatio: ui.reviewRatio, compareView: ui.compareView });
-  const post = (m) => vscode.postMessage({ root: S?.repos?.[S.repo]?.root, ...m });
+  const post = (m: WebviewRequest) => vscode.postMessage({ root: active?.repos[active.repo]?.root, ...m });
 
-  function h(tag, attrs, ...kids) {
+  function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: ViewAttrs<HTMLElementTagNameMap[K]> | null, ...kids: ViewChildren) {
     const e = document.createElement(tag);
     if (attrs) for (const k in attrs) {
       const v = attrs[k];
       if (v === undefined || v === null || v === false) continue;
-      if (k === 'class') e.className = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (k === 'text') e.textContent = v;
-      else if (k === 'value') e.value = v;
-      else if (k === 'checked' || k === 'disabled' || k === 'selected') e[k] = !!v;
-      else e.setAttribute(k, v === true ? '' : v);
+      if (k === 'class') e.className = String(v);
+      else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v as EventListener);
+      else if (k === 'text') e.textContent = String(v);
+      else if (k === 'value') Object.assign(e, { value: v });
+      else if (k === 'checked' || k === 'disabled' || k === 'selected') Object.assign(e, { [k]: !!v });
+      else e.setAttribute(k, v === true ? '' : String(v));
     }
-    for (const c of kids.flat()) if (c !== undefined && c !== null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+    for (const c of kids.flat()) if (c !== undefined && c !== null && c !== false) e.append(typeof c === 'object' ? c : document.createTextNode(String(c)));
     return e;
   }
   // replaceChildren() turns null into the text "null": drop empty slots first
-  const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  const put = (node: HTMLElement, ...kids: (Node | string | null | undefined | false | (Node | string)[])[]) => node.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
   const NS = 'http://www.w3.org/2000/svg';
-  function s(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function s(tag: keyof SVGElementTagNameMap, attrs: Record<string, string | number>) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, String(attrs[k])); return e; }
 
   // ---------- skeleton ----------
-  const app = document.getElementById('app');
-  const el = {};
-  const glyph = name => h('span', { class: 'codicon codicon-' + name, 'aria-hidden': 'true' });
+  interface PanelElements {
+    repoSel: HTMLSelectElement;
+    pullBtn: HTMLButtonElement;
+    pushBtn: HTMLButtonElement;
+    branchSel: HTMLSelectElement & { _key?: string };
+    userSel: HTMLSelectElement & { _key?: string };
+    brToggle: HTMLButtonElement;
+    histChip: HTMLSpanElement;
+    toolbar: HTMLDivElement;
+    comparison: HTMLDivElement;
+    banner: HTMLDivElement;
+    branches: HTMLDivElement;
+    rows: HTMLDivElement;
+    logHead: HTMLDivElement;
+    log: HTMLDivElement;
+    details: HTMLDivElement;
+    sp1: HTMLDivElement;
+    sp2: HTMLDivElement;
+    sp3: HTMLDivElement;
+    main: HTMLDivElement;
+    fileHeading: HTMLElement;
+    diffBasis: HTMLSelectElement;
+    swapFiles: HTMLButtonElement;
+    fileFilter: HTMLInputElement;
+    fileModes: HTMLDivElement;
+    fileList: HTMLDivElement;
+    filePane: HTMLElement;
+    logTab: HTMLDivElement;
+    changes: HTMLDivElement;
+    msg: HTMLTextAreaElement;
+    gen: HTMLButtonElement;
+    btnCommit: HTMLButtonElement;
+    btnMore: HTMLButtonElement;
+    amendChip: HTMLSpanElement;
+    commitForm: HTMLDivElement;
+    commitTab: HTMLDivElement;
+    reviewAmend: HTMLInputElement;
+    reviewPush: HTMLButtonElement;
+    reviewBranch: HTMLElement;
+    tabLog: HTMLDivElement;
+    tabCommit: HTMLDivElement;
+  }
+  const el = {} as PanelElements;
+  const glyph = (name: string) => h('span', { class: 'codicon codicon-' + name, 'aria-hidden': 'true' });
   el.repoSel = h('select', { class: 'hidden', onchange: (e) => {
-    const targetRoot = S.repos[+e.target.value].root;
+    if (!active) return;
+    const targetRoot = active.repos[+e.target.value].root;
     // Keep the label in sync with the displayed files until the host switches.
-    e.target.value = String(S.repo);
+    e.target.value = String(active.repo);
     post({ type: 'selectRepo', targetRoot });
   } });
   el.pullBtn = h('button', { class: 'icon-btn sync', title: 'Pull', onclick: () => post({ type: 'toolbar', action: 'pull' }) }, glyph('repo-pull'), ' Pull');
-  el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: S && S.sync && S.sync.canShare ? 'share' : 'push' }) }, glyph('repo-push'), ' Push');
+  el.pushBtn = h('button', { class: 'icon-btn sync', title: 'Push', onclick: () => post({ type: 'toolbar', action: logState?.sync.canShare ? 'share' : 'push' }) }, glyph('repo-push'), ' Push');
   const logFilters = createLogFilters({ h, post });
   el.branchSel = h('select', { title: 'Branch', onchange: (e) => filterBranch(e.target.value || null) });
   el.userSel = h('select', { title: 'User', onchange: (e) => post({ type: 'setFilter', filter: { author: e.target.value } }) });
   // icon + label; the label is hidden in the narrow (side bar) layout
-  const tb = (icon, label, title, action) => h('button', { class: 'icon-btn', title, 'aria-label': label, onclick: () => post({ type: 'toolbar', action }) }, glyph(icon), h('span', { class: 'lbl' }, ' ' + label));
+  const tb = (icon: string, label: string, title: string, action: string) => h('button', { class: 'icon-btn', title, 'aria-label': label, onclick: () => post({ type: 'toolbar', action }) }, glyph(icon), h('span', { class: 'lbl' }, ' ' + label));
   el.brToggle = h('button', { class: 'icon-btn br-toggle', title: 'Show / hide branches', 'aria-label': 'Branches', onclick: toggleBranches }, glyph('git-branch'), h('span', { class: 'lbl' }, ' Branches'));
   el.histChip = h('span', { class: 'hist-chip hidden', title: 'Showing commits that changed this selection / file' }, h('span', { class: 'hl' }), h('button', { title: 'Show all commits', onclick: () => post({ type: 'clearHistory' }) }, '✕'));
   el.toolbar = h('div', { class: 'toolbar' }, el.histChip, logFilters.search, h('div', { class: 'filters' }, el.brToggle, el.branchSel, el.userSel), logFilters.tools, h('div', { class: 'spacer' }),
@@ -126,19 +182,22 @@
   el.main = h('div', { class: 'main' }, el.branches, el.sp1, el.log, el.sp2, el.sp3, el.details);
   el.fileHeading = h('strong');
   el.diffBasis = h('select', { 'aria-label': 'Comparison basis', onchange: () => {
-    fileComparison.mode = el.diffBasis.value;
-    loadBranchFiles();
+    if (!fileComparison) return;
+    fileComparison.mode = el.diffBasis.value === 'tips' ? 'tips' : 'changes';
+    loadBranchFiles(fileComparison);
   } }, h('option', { value: 'changes' }, 'Branch changes'), h('option', { value: 'tips' }, 'Branch tips'));
   el.swapFiles = h('button', { onclick: () => {
+    if (!fileComparison) return;
     fileComparison.refs.reverse();
-    loadBranchFiles();
+    loadBranchFiles(fileComparison);
   } }, 'Swap Branches');
   el.fileFilter = h('input', { type: 'text', placeholder: 'Filter changed files', 'aria-label': 'Filter changed files', oninput: () => {
+    if (!fileComparison) return;
     fileComparison.filteredClosed = Object.create(null);
     renderBranchFiles();
   } });
   el.fileModes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Changed file layout' },
-    ...['list', 'tree'].map(mode => h('button', { 'data-mode': mode, onclick: () => {
+    ...(['list', 'tree'] as const).map(mode => h('button', { 'data-mode': mode, onclick: () => {
       ui.compareView = mode;
       save();
       renderBranchFiles();
@@ -159,14 +218,14 @@
   // compact, VS Code-like: ✨ inside the message box, one split Commit button (▾ = push / amend)
   el.gen = h('button', { class: 'gen', title: 'Generate commit message from staged changes', onclick: () => post({ type: 'generate' }) }, glyph('sparkle'));
   el.btnCommit = h('button', { class: 'primary main', onclick: () => doCommit(false) }, 'Commit');
-  el.btnMore = h('button', { class: 'primary more', title: 'More commit actions', onclick: (e) => commitMore(e) }, '▾');
+  el.btnMore = h('button', { class: 'primary more', title: 'More commit actions', onclick: commitMore }, '▾');
   el.amendChip = h('span', { class: 'chip hidden', title: 'Amending the last commit — click to cancel', onclick: () => setAmend(false) }, 'Amend ✕');
   el.commitForm = h('div', { id: 'commitForm' }, h('div', { class: 'msgwrap' }, el.msg, el.gen),
     h('div', { class: 'split' }, el.btnCommit, el.btnMore), el.amendChip);
   el.commitTab = h('div', { id: 'commitTab', class: 'hidden' }, el.changes, el.commitForm);
 
   const review = REVIEW ? createCommitReview({ h, post, menu, ui, save, buildTree, changes: el.changes }) : null;
-  if (REVIEW) {
+  if (review) {
     el.reviewAmend = h('input', { type: 'checkbox', onchange: e => setAmend(e.target.checked) });
     el.reviewPush = h('button', { class: 'secondary', onclick: () => doCommit(true) }, 'Commit and Push…');
     el.btnMore.replaceWith(el.reviewPush);
@@ -174,7 +233,7 @@
       onclick: () => post({ type: 'messageHistory' }) }, glyph('history'));
     el.commitForm.prepend(h('div', { class: 'review-options' }, h('label', {}, el.reviewAmend, ' Amend last commit'), history));
     const sidebar = h('section', { class: 'review-sidebar' }, el.changes, el.commitForm);
-    const resize = dx => {
+    const resize = (dx: number) => {
       ui.reviewRatio = dx === 0 ? 0.32 : clamp((sidebar.offsetWidth + dx) / app.clientWidth, 0.18, 0.65);
       applyReviewWidth();
       save();
@@ -202,10 +261,11 @@
     el.commitTab.replaceChildren(sidebar, sash, review.pane);
     el.reviewBranch = h('strong');
     const stash = h('button', { class: 'icon-btn', title: 'Git stash actions', 'aria-haspopup': 'menu', onclick: () => {
-      if (!S || S.noRepo) return;
+      const S = active;
+      if (!S) return;
       const root = S.repos[S.repo].root;
       const rect = stash.getBoundingClientRect();
-      const entry = (label, action, off) => ({ label, off, run: () => post({ type: 'stash', action, root }) });
+      const entry = (label: string, action: string, off?: boolean): MenuItem => ({ label, off, run: () => post({ type: 'stash', action, root }) });
       const blocked = !S.current.hash || S.conflicts.length > 0;
       menu({ currentTarget: stash, clientX: rect.left, clientY: rect.bottom }, [
         entry('View Stash…', 'view'),
@@ -230,12 +290,12 @@
     app.append(el.logTab);
   }
   // close the branch drawer when clicking outside it
-  el.main.addEventListener('mousedown', (e) => { if (ui.showBranches && overlay() && !el.branches.contains(e.target)) { ui.showBranches = false; layout(); } });
+  el.main.addEventListener('mousedown', (e) => { if (ui.showBranches && overlay() && !el.branches.contains(e.target as Node | null)) { ui.showBranches = false; layout(); } });
   el.msg.value = ui.message;
   applyWidths();
 
-  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+  function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
+  function debounce<T extends unknown[]>(fn: (...args: T) => void, ms: number) { let t: ReturnType<typeof setTimeout>; return (...a: T) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
   function applyWidths() {
     const narrow = app.classList.contains('narrow');
     el.branches.style.width = overlay() ? '' : ui.wBranches + 'px';
@@ -276,24 +336,24 @@
     const had = el.main.classList.contains('has-details');
     el.main.classList.toggle('has-details', selected.length > 0);
     applyWidths();
-    if (was !== narrow) { fitMsg(); if (S && !S.noRepo) renderRows(); }
+    if (was !== narrow) { fitMsg(); if (logState && !REVIEW) renderRows(logState); }
     // details just opened under the log: keep the selected commit visible in the shrunken list
-    if (narrow && !had && selected.length) { const r = el.rows.querySelector(`.row[data-h="${selected[0]}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); }
+    if (narrow && !had && selected.length) { const r = el.rows.querySelector<HTMLElement>(`.row[data-h="${selected[0]}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); }
   }
   if (window.ResizeObserver) new ResizeObserver(() => layout()).observe(app);
   window.addEventListener('resize', layout);
-  function splitter(onMove, vertical) {
+  function splitter(onMove: (delta: number) => void, vertical = false) {
     const sp = h('div', { class: 'splitter' + (vertical ? ' h' : '') });
     sp.addEventListener('mousedown', (e) => {
-      const P = (ev) => vertical ? ev.clientY : ev.clientX;
+      const P = (ev: MouseEvent) => vertical ? ev.clientY : ev.clientX;
       let x = P(e); sp.classList.add('drag'); e.preventDefault();
-      const mv = (ev) => { onMove(P(ev) - x); x = P(ev); };
+      const mv = (ev: MouseEvent) => { onMove(P(ev) - x); x = P(ev); };
       const up = () => { sp.classList.remove('drag'); window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
       window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
     });
     return sp;
   }
-  function setTab(t) {
+  function setTab(t: PanelTab) {
     // Only the sidebar has tabs. Ignore saved tab state from older panel layouts.
     if (!SIDE) t = REVIEW ? 'commit' : 'log';
     ui.tab = t; save();
@@ -309,28 +369,29 @@
 
   // ---------- messages from extension ----------
   window.addEventListener('message', (ev) => {
-    const m = ev.data;
+    const m: HostMessage = ev.data;
     switch (m.type) {
       case 'state': {
-        const next = m.state;
-        const sig = JSON.stringify(next);
-        if (sig === lastSig) { if (REVIEW && !S.noRepo) review.refreshPreview(); break; }
-        if (S?.repos?.[S.repo]?.root !== next.repos?.[next.repo]?.root ||
-            S?.current?.name !== next.current?.name || S?.current?.hash !== next.current?.hash) {
+        const next = m.state.noRepo ? undefined : m.state;
+        const sig = JSON.stringify(m.state);
+        if (sig === lastSig) { if (active) review?.refreshPreview(); break; }
+        if (active?.repos[active.repo]?.root !== next?.repos[next.repo]?.root ||
+            active?.current.name !== next?.current.name || active?.current.hash !== next?.current.hash) {
           ui.amend = false;
         }
-        if (S?.repos?.[S.repo]?.root !== next.repos?.[next.repo]?.root) {
+        if (active?.repos[active.repo]?.root !== next?.repos[next.repo]?.root) {
           closeMenu();
           closeConflicts();
           selected = []; anchor = null; details = null; selFile = null; detailRequest++;
         }
         lastSig = sig;
-        S = next;
+        active = next;
+        logState = 'commits' in m.state ? m.state : undefined;
         render();
         break;
       }
       case 'revealFile':
-        if (REVIEW && m.root === S?.repos?.[S.repo]?.root && !review.reveal(m.file))
+        if (review && m.root === active?.repos[active.repo]?.root && !review.reveal(m.file))
           toast('The active file has no changes in this repository.');
         break;
       case 'reviewPreview': review?.receive(m); break;
@@ -343,13 +404,13 @@
         }
         break;
       case 'details':
-        if (m.id === detailRequest && m.root === S?.repos?.[S.repo]?.root) {
+        if (m.id === detailRequest && m.root === active?.repos[active.repo]?.root) {
           details = m.details;
           renderDetails();
         }
         break;
       case 'setMessage':
-        if (m.amend && (!ui.amend || m.root !== S?.repos?.[S.repo]?.root || el.msg.value.trim())) break;
+        if (m.amend && (!ui.amend || m.root !== active?.repos[active.repo]?.root || el.msg.value.trim())) break;
         if (m.force || !el.msg.value.trim()) {
           if (REVIEW && m.force && m.message === '') ui.amend = false;
           el.msg.value = ui.message = m.message;
@@ -358,7 +419,7 @@
           fitMsg();
         }
         break;
-      case 'syncing': syncProgress = m.progress; if (!REVIEW && S && S.filter) renderToolbar(); else renderSync(); break;
+      case 'syncing': syncProgress = m.progress; if (!REVIEW && logState) renderToolbar(logState); else renderSync(); break;
       case 'generating': el.gen.disabled = m.on; el.gen.classList.toggle('busy', m.on); if (m.on) el.gen.title = 'Generating…'; else updateCommitButtons(); break;
       case 'showLogTab': closeBranchFiles(); setTab('log'); break;
       case 'modal': if (m.kind === 'conflicts') showConflicts(); else showModal(m); break;
@@ -367,13 +428,12 @@
   });
   post({ type: 'ready' });
 
-  function toast(t) { const e = h('div', { class: 'toast' }, t); document.body.append(e); setTimeout(() => e.remove(), 4000); }
+  function toast(t: string) { const e = h('div', { class: 'toast' }, t); document.body.append(e); setTimeout(() => e.remove(), 4000); }
 
   // ---------- render ----------
   function render() {
-    if (!S) return;
-    if (fileComparison && (S.noRepo || S.repos[S.repo].root !== fileComparison.root)) closeBranchFiles();
-    if (S.noRepo) {
+    if (fileComparison && active?.repos[active.repo].root !== fileComparison.root) closeBranchFiles();
+    if (!active) {
       review?.reset();
       el.logTab.classList.add('hidden'); el.commitTab.classList.add('hidden');
       let e = document.getElementById('norepo');
@@ -386,16 +446,18 @@
     }
     const nr = document.getElementById('norepo'); if (nr) nr.remove();
     setTab(ui.tab);
-    if (REVIEW) {
-      el.reviewBranch.textContent = 'Commit to ' + S.current.name;
-      renderRepos(); review.render(S); updateCommitButtons(); renderConflicts();
+    if (review) {
+      el.reviewBranch.textContent = 'Commit to ' + active.current.name;
+      renderRepos(); review.render(active); updateCommitButtons(); renderConflicts();
       return;
     }
-    renderComparison(); renderRepos(); renderToolbar(); renderBanner(); renderBranches(); renderRows();
+    const S = logState;
+    if (!S) return;
+    renderComparison(S); renderRepos(); renderToolbar(S); renderBanner(S); renderBranches(); renderRows(S);
     if (SIDE) renderChanges();
     // keep selection valid
     const have = new Set(S.commits.map(c => c.hash));
-    if (!have.has(anchor)) anchor = null;
+    if (anchor && !have.has(anchor)) anchor = null;
     if (S.focus && have.has(S.focus)) { anchor = S.focus; select([S.focus], true); }
     else if (selected.some(hash => !have.has(hash))) select(selected.filter(hash => have.has(hash)));
     else renderDetails();
@@ -403,7 +465,7 @@
     layout();
   }
 
-  function renderComparison() {
+  function renderComparison(S: LogState) {
     const pair = S.filter.comparison;
     el.comparison.classList.toggle('hidden', !pair);
     el.branchSel.classList.toggle('hidden', !!pair);
@@ -419,23 +481,22 @@
       h('button', { title: 'Close comparison', 'aria-label': 'Close comparison', onclick: () => filterBranch(null) }, '×'));
   }
 
-  function showBranchFiles(root, refs) {
-    fileComparison = { root, refs: [...refs], mode: 'changes' };
+  function showBranchFiles(root: string, refs: string[]) {
+    loadBranchFiles({ root, refs: [...refs], mode: 'changes' });
     el.diffBasis.value = 'changes';
     el.fileFilter.value = '';
     el.logTab.classList.add('browsing-files');
-    loadBranchFiles();
     el.fileFilter.focus();
   }
 
-  function loadBranchFiles() {
-    const { root, refs, mode } = fileComparison;
-    const [base, tip] = refs.map(ref => S.branches.find(b => b.full === ref)?.name || ref);
+  function loadBranchFiles(comparison: Pick<FileComparison, 'root' | 'refs' | 'mode'>) {
+    const { root, refs, mode } = comparison;
+    const [base, tip] = refs.map(ref => logState?.branches.find(b => b.full === ref)?.name || ref);
     el.fileHeading.textContent = mode === 'changes'
       ? `Changes on ${tip} since its common ancestor with ${base}`
       : `${base} → ${tip}`;
-    Object.assign(fileComparison, { id: crypto.randomUUID(), selected: null, files: null, error: null,
-      closed: Object.create(null), filteredClosed: Object.create(null) });
+    fileComparison = { root, refs, mode, id: crypto.randomUUID(), selected: null,
+      closed: Object.create(null), filteredClosed: Object.create(null) };
     renderBranchFiles();
     post({ type: 'branchFilesDiff', id: fileComparison.id, root, refs, mode });
   }
@@ -446,27 +507,29 @@
     fileComparison = null;
     el.logTab.classList.remove('browsing-files');
     el.fileList.replaceChildren();
-    if (restoreFocus) (S.filter.comparison && el.comparison.querySelector('button[data-files]') || el.rows).focus();
+    if (restoreFocus) (logState?.filter.comparison && el.comparison.querySelector<HTMLElement>('button[data-files]') || el.rows).focus();
   }
 
   function renderBranchFiles() {
-    const { files, selected, error, id } = fileComparison;
+    if (!fileComparison) return;
+    const comparison = fileComparison;
+    const { files, selected, error, id } = comparison;
     const query = el.fileFilter.value.trim().toLowerCase();
     const tree = ui.compareView === 'tree';
-    for (const button of el.fileModes.children) {
+    for (const button of Array.from(el.fileModes.children) as HTMLElement[]) {
       const active = button.dataset.mode === ui.compareView;
       button.classList.toggle('on', active);
       button.setAttribute('aria-pressed', String(active));
     }
     const matching = (files || []).filter(file => file.path.toLowerCase().includes(query) || file.oldPath?.toLowerCase().includes(query));
-    function row(file, depth) {
+    function row(file: IndexedFile, depth = 0) {
       const name = tree ? file.path.slice(file.path.lastIndexOf('/') + 1) : file.path;
       const title = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
       return h('button', { class: 'file' + (file.index === selected ? ' sel' : ''), title,
         style: tree ? `padding-left:${4 + depth * 14}px` : undefined,
         onclick: (event) => {
-          fileComparison.selected = file.index;
-          el.fileList.querySelector('.sel')?.classList.remove('sel');
+          comparison.selected = file.index;
+          el.fileList.querySelector<HTMLElement>('.sel')?.classList.remove('sel');
           event.currentTarget.classList.add('sel');
           post({ type: 'openBranchDiffFile', id, index: file.index });
         } }, h('span', { class: 'st st-' + file.status }, file.status),
@@ -478,7 +541,7 @@
         const top = el.fileList.scrollTop;
         renderBranchFiles();
         el.fileList.scrollTop = top;
-        el.fileList.querySelector(`.dirrow[title="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        el.fileList.querySelector<HTMLElement>(`.dirrow[title="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
       }
     }) : matching.map(file => row(file));
     const message = error || (!files ? 'Loading changed files…' : files.length ? 'No matching files.' : 'No file differences between these revisions.');
@@ -486,27 +549,29 @@
     el.fileList.scrollTop = 0;
   }
 
-  function onBranchFilesKey(e) {
+  function onBranchFilesKey(e: ViewEvent<KeyboardEvent, HTMLElement>) {
     const first = el.fileList.querySelector('button');
     if (e.key === 'Escape') closeBranchFiles(true);
-    else if (e.target === el.fileFilter && e.key === 'Enter') el.fileList.querySelector('button:not(.dirrow)')?.click();
+    else if (e.target === el.fileFilter && e.key === 'Enter') el.fileList.querySelector<HTMLElement>('button:not(.dirrow)')?.click();
     else if (e.target === el.fileFilter && e.key === 'ArrowDown') first?.focus();
-    else if (el.fileList.contains(e.target) && e.key === 'ArrowDown') e.target.nextElementSibling?.focus();
-    else if (el.fileList.contains(e.target) && e.key === 'ArrowUp') (e.target.previousElementSibling || el.fileFilter).focus();
+    else if (el.fileList.contains(e.target as Node | null) && e.key === 'ArrowDown') (e.target.nextElementSibling as HTMLElement | null)?.focus();
+    else if (el.fileList.contains(e.target as Node | null) && e.key === 'ArrowUp') (e.target.previousElementSibling as HTMLElement | null || el.fileFilter).focus();
     else return;
     e.preventDefault();
   }
 
   function renderRepos() {
+    const S = active;
+    if (!S) return;
     el.repoSel.classList.toggle('hidden', S.repos.length < 2);
     el.repoSel.replaceChildren(...S.repos.map((r, i) => h('option', { value: i, selected: i === S.repo }, r.name)));
   }
 
-  function renderToolbar() {
+  function renderToolbar(S: LogState) {
     logFilters.render(S.filter, S.filterError);
     const hist = !!S.filter.hashes;
     el.histChip.classList.toggle('hidden', !hist);
-    if (hist) el.histChip.querySelector('.hl').textContent = `History: ${S.filter.label} · ${S.filter.hashes.length} commit${S.filter.hashes.length === 1 ? '' : 's'}`;
+    if (S.filter.hashes) el.histChip.querySelector<HTMLElement>('.hl')!.textContent = `History: ${S.filter.label} · ${S.filter.hashes.length} commit${S.filter.hashes.length === 1 ? '' : 's'}`;
     const cur = S.filter.branch || '';
     const opts = [h('option', { value: '' }, 'Branch: All'), h('option', { value: 'HEAD' }, 'HEAD (Current Branch)')];
     S.branches.filter(b => !b.remote).forEach(b => opts.push(h('option', { value: b.name }, b.name)));
@@ -535,16 +600,16 @@
     renderSync();
     if (SIDE) {
       const n = S.status.length;
-      const cnt = el.tabCommit.querySelector('.count');
-      cnt.textContent = n; cnt.classList.toggle('hidden', !n);
+      const cnt = el.tabCommit.querySelector<HTMLElement>('.count')!;
+      cnt.textContent = String(n); cnt.classList.toggle('hidden', !n);
     }
   }
 
   function renderSync() {
-    for (const [op, btn] of [['pull', el.pullBtn], ['push', el.pushBtn]]) {
+    for (const [op, btn] of [['pull', el.pullBtn], ['push', el.pushBtn]] as const) {
       const on = syncProgress?.button === op;
       btn.classList.toggle('busy', on);
-      if (on) {
+      if (on && syncProgress) {
         btn.replaceChildren(h('span', { class: 'spin' }), ' ' + syncProgress.label);
         btn.title = syncProgress.label;
       }
@@ -552,10 +617,10 @@
     }
   }
 
-  function renderBanner() {
+  function renderBanner(S: LogState) {
     if (!S.op && !S.conflicts.length) { el.banner.classList.add('hidden'); return; }
     const label = S.op ? { rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', merge: 'Merge', revert: 'Revert' }[S.op] + ' in progress' : 'Unresolved conflicts';
-    const act = (a, t) => h('button', { class: a === 'continue' ? 'primary' : 'secondary', disabled: a === 'continue' && S.conflicts.length > 0, onclick: () => post({ type: 'op', action: a }) }, t);
+    const act = (a: string, t: string) => h('button', { class: a === 'continue' ? 'primary' : 'secondary', disabled: a === 'continue' && S.conflicts.length > 0, onclick: () => post({ type: 'op', action: a }) }, t);
     const files = S.conflicts.length ? h('span', { class: 'files' }, `${S.conflicts.length} conflict${S.conflicts.length === 1 ? '' : 's'}: `, ...S.conflicts.slice(0, 5).map(f => h('a', { title: 'Open in merge tool', onclick: () => post({ type: 'resolve', action: 'merge', paths: [f.path] }) }, f.path)), S.conflicts.length > 5 ? '…' : null) : h('span', { class: 'files' }, 'No conflicts left — you can continue.');
     put(el.banner, h('b', null, `⚠ ${label}`), files, h('div', { class: 'spacer' }),
       S.conflicts.length ? h('button', { class: 'primary', onclick: showConflicts }, 'Resolve…') : null,
@@ -564,11 +629,13 @@
   }
 
   // ----- branches -----
-  function filterBranch(branch) {
+  function filterBranch(branch: string | null) {
     branchPicks = null;
     post({ type: 'setFilter', filter: { branch } });
   }
-  function clickBranch(e, b) {
+  function clickBranch(e: KeyboardEvent | MouseEvent, b: ViewBranch) {
+    const S = logState;
+    if (!S) return;
     if (e.metaKey || e.ctrlKey) {
       if (!branchPicks) {
         const first = S.branches.find(item => item.name === S.filter.branch);
@@ -580,11 +647,11 @@
     }
     const branch = S.filter.branch === b.name && (branchPicks?.length || 0) <= 1 ? null : b.name;
     branchPicks = branch ? [b.full] : [];
-    el.branches.querySelectorAll('[data-branch-ref]').forEach(row =>
-      row.classList.toggle('sel', branchPicks.includes(row.dataset.branchRef)));
+    el.branches.querySelectorAll<HTMLElement>('[data-branch-ref]').forEach(row =>
+      row.classList.toggle('sel', !!branch && b.full === row.dataset.branchRef));
     post({ type: 'setFilter', filter: { branch } });
   }
-  function favoriteAction(b) {
+  function favoriteAction(S: LogState, b: ViewBranch) {
     const favorite = S.favorites.includes(b.full);
     const root = S.repos[S.repo].root;
     return {
@@ -592,7 +659,7 @@
       run: () => post({ type: 'favorite', root, ref: b.full, add: !favorite })
     };
   }
-  function onBranchKey(e, b) {
+  function onBranchKey(e: ViewEvent<KeyboardEvent, HTMLElement>, b: ViewBranch) {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       const r = e.target.getBoundingClientRect();
@@ -600,7 +667,7 @@
     } else if (e.key === 'Enter' || e.key === ' ') {
       clickBranch(e, b);
     } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
-      const rows = [...el.branches.querySelectorAll('[data-branch-ref]')];
+      const rows = [...el.branches.querySelectorAll<HTMLElement>('[data-branch-ref]')];
       const index = rows.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
       const next = e.key === 'Home' ? rows[0] : e.key === 'End' ? rows.at(-1) : rows[index];
       next?.focus();
@@ -608,6 +675,8 @@
     e.preventDefault();
   }
   function renderBranches() {
+    const S = logState;
+    if (!S) return;
     const root = S.repos[S.repo].root;
     if (root !== branchRoot) branchPicks = null;
     branchRoot = root;
@@ -616,15 +685,15 @@
       branchPicks = branchPicks.filter(ref => available.has(ref));
     }
     const q = ui.branchFilter.toLowerCase();
-    const f = h('div', { class: 'filter' }, h('input', { type: 'text', placeholder: 'Search branches', value: ui.branchFilter, oninput: debounce((e) => { ui.branchFilter = e.target.value; const pos = e.target.selectionStart; renderBranches(); const i = el.branches.querySelector('input'); i.focus(); i.setSelectionRange(pos, pos); }, 150) }));
-    const kids = [f];
-    const match = (n) => !q || n.toLowerCase().includes(q);
+    const f = h('div', { class: 'filter' }, h('input', { type: 'text', placeholder: 'Search branches', value: ui.branchFilter, oninput: debounce((e: ViewEvent<Event, HTMLInputElement>) => { ui.branchFilter = e.target.value; const pos = e.target.selectionStart; renderBranches(); const i = el.branches.querySelector('input')!; i.focus(); i.setSelectionRange(pos, pos); }, 150) }));
+    const kids: HTMLElement[] = [f];
+    const match = (n: string) => !q || n.toLowerCase().includes(q);
     const sel = S.filter.branch;
-    const previous = document.activeElement?.closest('[data-branch-ref]')?.dataset.branchRef;
+    const previous = document.activeElement?.closest<HTMLElement>('[data-branch-ref]')?.dataset.branchRef;
     const favorites = new Set(S.favorites);
-    const item = (label, b, extra) => {
+    const item = (label: string, b: ViewBranch, extra: string) => {
       const favorite = favorites.has(b.full);
-      const action = favoriteAction(b);
+      const action = favoriteAction(S, b);
       const star = h('button', { class: 'favorite', title: action.label, 'aria-label': action.label,
         'aria-pressed': String(favorite), tabindex: '-1',
         onclick: e => { e.stopPropagation(); action.run(); }, ondblclick: e => e.stopPropagation() },
@@ -641,29 +710,29 @@
         h('span', { class: 'nm' }, label),
         b.track ? h('span', { class: 'trk', title: b.name + ' vs upstream ' + b.upstream + ': ' + b.track.slice(1, -1) }, trackTxt(b.track)) : null);
     };
-    const disclosure = (key, closed) => ({
-      'data-section': key, 'aria-expanded': String(!closed), onclick: event => {
+    const disclosure = (key: string, closed: boolean) => ({
+      'data-section': key, 'aria-expanded': String(!closed), onclick: (event: MouseEvent) => {
         ui.collapsed[key] = !closed;
         save();
         renderBranches();
-        if (!event.detail) el.branches.querySelector('[data-section="' + CSS.escape(key) + '"]')?.focus();
+        if (!event.detail) el.branches.querySelector<HTMLElement>('[data-section="' + CSS.escape(key) + '"]')?.focus();
       }
     });
-    const group = (key, title, count, content) => {
+    const group = (key: string, title: string, count: number, content: HTMLElement[]) => {
       const closed = !!ui.collapsed[key];
       kids.push(h('button', { class: 'b-group', ...disclosure(key, closed) }, (closed ? '▸ ' : '▾ ') + title + ` (${count})`));
       if (!closed) kids.push(...content);
     };
     // prefixed names (claude/…, feature/…) fold into folders; small folders and the one holding HEAD start open
-    const folders = (ns, list, nameOf, extra) => {
-      const byDir = new Map(), flat = [], pinned = [];
+    const folders = (ns: string, list: ViewBranch[], nameOf: (branch: ViewBranch) => string, extra: string) => {
+      const byDir = new Map<string, ViewBranch[]>(), flat = [], pinned = [];
       for (const b of list) {
         if (favorites.has(b.full)) { pinned.push(item(nameOf(b), b, extra)); continue; }
         const n = nameOf(b), i = n.indexOf('/');
         if (i > 0) {
           const d = n.slice(0, i);
           if (!byDir.has(d)) byDir.set(d, []);
-          byDir.get(d).push(b);
+          byDir.get(d)!.push(b);
         } else flat.push(b);
       }
       const out = [];
@@ -681,25 +750,27 @@
     const local = S.branches.filter(b => !b.remote && match(b.name));
     group('local', 'Local', local.length, folders('l:', local, b => b.name, ''));
     const remote = S.branches.filter(b => b.remote && match(b.name));
-    const byRemote = Object.create(null);
+    const byRemote: Record<string, ViewBranch[]> = Object.create(null);
     remote.forEach(b => { const r = b.name.split('/')[0]; (byRemote[r] = byRemote[r] || []).push(b); });
     group('remote', 'Remote', remote.length, Object.keys(byRemote).flatMap(r => [h('div', { class: 'b-sub' }, r), ...folders('r:' + r + ':', byRemote[r], b => b.name.slice(r.length + 1), ' sub')]));
     const tags = S.tags.filter(match);
     group('tags', 'Tags', tags.length, tags.map(t => h('div', { class: 'b-item', title: t, oncontextmenu: (e) => { e.preventDefault(); tagMenu(e, t); }, ondblclick: () => post({ type: 'tagAction', action: 'checkout', name: t }) }, glyph('tag'), h('span', { class: 'nm' }, t))));
     el.branches.replaceChildren(...kids);
-    if (previous) el.branches.querySelector('[data-branch-ref="' + CSS.escape(previous) + '"]')?.focus();
+    if (previous) el.branches.querySelector<HTMLElement>('[data-branch-ref="' + CSS.escape(previous) + '"]')?.focus();
   }
-  const bi = (b) => ({ name: b.name, remote: b.remote, current: b.current });
-  function trackTxt(t) { const a = /ahead (\d+)/.exec(t), b = /behind (\d+)/.exec(t); return (a ? '↑' + a[1] : '') + (b ? ' ↓' + b[1] : '') || (t.includes('gone') ? 'gone' : ''); }
+  const bi = (b: ViewBranch) => ({ name: b.name, remote: b.remote, current: b.current });
+  function trackTxt(t: string) { const a = /ahead (\d+)/.exec(t), b = /behind (\d+)/.exec(t); return (a ? '↑' + a[1] : '') + (b ? ' ↓' + b[1] : '') || (t.includes('gone') ? 'gone' : ''); }
 
-  function branchMenu(e, b) {
+  function branchMenu(e: MenuPosition, b: ViewBranch) {
+    const S = logState;
+    if (!S) return;
     const cur = S.current.name;
     const root = S.repos[S.repo].root;
-    if (branchPicks?.length > 1 && branchPicks.includes(b.full)) {
+    if (branchPicks && branchPicks.length > 1 && branchPicks.includes(b.full)) {
       const refs = [...branchPicks];
       const targets = refs.map(ref => S.branches.find(branch => branch.full === ref));
       const canUpdate = !syncProgress && targets.every(branch => branch && !branch.remote)
-        && targets.some(branch => !branch.current && branch.upstream);
+        && targets.some(branch => branch && !branch.current && branch.upstream);
       menu(e, [
         { label: 'Compare Branches', run: () => post({ type: 'compareBranches', refs, root }), off: refs.length !== 2 },
         { label: 'Show Files Diff', run: () => {
@@ -712,11 +783,11 @@
       ]);
       return;
     }
-    if (branchPicks?.length > 1) {
+    if (branchPicks && branchPicks.length > 1) {
       branchPicks = [b.full];
       renderBranches();
     }
-    const cb = (a) => () => post({ type: 'branchAction', action: a, branch: bi(b), full: b.full, root });
+    const cb = (a: string) => () => post({ type: 'branchAction', action: a, branch: bi(b), full: b.full, root });
     const current = S.branches.find(branch => branch.current);
     const compare = !current || b.current ? [] : [
       { label: 'Compare with Current', run: () => post({ type: 'compareBranches', refs: [b.full, current.full], root }) },
@@ -726,7 +797,7 @@
       { label: 'Checkout', run: cb('checkout'), off: b.current },
       { label: `New Branch from '${b.name}'…`, run: cb('newFrom') },
       { label: 'Show in Log', run: cb('showLog') },
-      favoriteAction(b),
+      favoriteAction(S, b),
       ...compare,
       '-',
       { label: `Merge '${b.name}' into '${cur}'…`, run: cb('merge'), off: b.current },
@@ -743,17 +814,17 @@
       { label: 'Delete', run: cb('delete'), off: b.current }
     ]);
   }
-  function tagMenu(e, t) {
-    const cb = (a) => () => post({ type: 'tagAction', action: a, name: t });
+  function tagMenu(e: MenuPosition, t: string) {
+    const cb = (a: string) => () => post({ type: 'tagAction', action: a, name: t });
     menu(e, [{ label: 'Checkout', run: cb('checkout') }, { label: 'Push', run: cb('push') }, '-', { label: 'Delete', run: cb('delete') }]);
   }
 
   // ----- commit rows -----
-  function maxLanes() { let m = 1; for (const c of S.commits) m = Math.max(m, c.graph.width); return Math.min(m, 14); }
-  function renderRows() {
+  function maxLanes(commits: ViewCommit[]) { let m = 1; for (const c of commits) m = Math.max(m, c.graph.width); return Math.min(m, 14); }
+  function renderRows(S: LogState) {
     const top = el.rows.scrollTop;
     // many lanes are squeezed so the graph never takes more than ~120px from the subject
-    const lanes = maxLanes(), LW = Math.max(6, Math.min(LANE_W, (120 - 8) / lanes));
+    const lanes = maxLanes(S.commits), LW = Math.max(6, Math.min(LANE_W, (120 - 8) / lanes));
     const W = Math.ceil(lanes * LW + 8);
     el.logHead.replaceChildren(h('div', { style: `width:${W}px;flex:none`, text: '' }), h('div', { class: 'hs', text: S.filtered ? 'Subject (filtered — graph hidden)' : 'Subject' }), h('div', { class: 'au', text: 'Author' }), h('div', { class: 'dt', text: 'Date' }));
     const sel = new Set(selected);
@@ -792,18 +863,23 @@
     el.rows.scrollTop = top;
   }
   /** refs for a log row: origin/x next to local x (and origin/HEAD) fold into the local badge's tooltip */
-  function rowRefs(refs) {
+  function rowRefs(refs: ViewCommit['refs']) {
     const local = new Map(refs.filter(r => r.type === 'head' || r.type === 'local').map(r => [r.name, [r.name]]));
     const out = [];
     for (const r of refs) {
       const short = r.type === 'remote' ? r.name.slice(r.name.indexOf('/') + 1) : null;
-      if (short && local.has(short)) { local.get(short).push(r.name); continue; }
+      if (short && local.has(short)) { local.get(short)!.push(r.name); continue; }
       if (short === 'HEAD' && refs.length > 1) continue;
       out.push(r);
     }
-    return out.map(r => ({ ...r, title: local.has(r.name) && r.type !== 'remote' && r.type !== 'tag' ? local.get(r.name).join('\n') + (local.get(r.name).length > 1 ? '\n(in sync with remote)' : '') : r.name }));
+    return out.map(r => {
+      const names = local.get(r.name);
+      const title = names && r.type !== 'remote' && r.type !== 'tag'
+        ? names.join('\n') + (names.length > 1 ? '\n(in sync with remote)' : '') : r.name;
+      return { ...r, title };
+    });
   }
-  function relDate(t) {
+  function relDate(t: number) {
     const s = Math.max(0, Date.now() / 1000 - t);
     if (s < 3600) return Math.max(1, Math.round(s / 60)) + 'm';
     if (s < 86400) return Math.round(s / 3600) + 'h';
@@ -812,21 +888,23 @@
     return Math.round(s / (86400 * 365)) + 'y';
   }
   // log rows: "Today 17:13", "09/10 18:59" this year, full date otherwise (details keep the full date)
-  function shortDate(t) {
-    const d = new Date(t * 1000), now = new Date(), p = (n) => String(n).padStart(2, '0'), hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  function shortDate(t: number) {
+    const d = new Date(t * 1000), now = new Date(), p = (n: number) => String(n).padStart(2, '0'), hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
     if (d.toDateString() === now.toDateString()) return 'Today ' + hm;
     if (d.toDateString() === new Date(now.getTime() - 86400000).toDateString()) return 'Yesterday ' + hm;
     return d.getFullYear() === now.getFullYear() ? `${p(d.getDate())}/${p(d.getMonth() + 1)} ${hm}` : `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
   }
-  function fmtDate(t) {
-    const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+  function fmtDate(t: number) {
+    const d = new Date(t * 1000), p = (n: number) => String(n).padStart(2, '0');
     return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
   function onRowsScroll() {
-    if (S && S.hasMore && el.rows.scrollTop + el.rows.clientHeight > el.rows.scrollHeight - 200 && Date.now() - lastRowsScroll > 800) { lastRowsScroll = Date.now(); post({ type: 'loadMore' }); }
+    if (logState?.hasMore && el.rows.scrollTop + el.rows.clientHeight > el.rows.scrollHeight - 200 && Date.now() - lastRowsScroll > 800) { lastRowsScroll = Date.now(); post({ type: 'loadMore' }); }
   }
-  const idxOf = (hash) => S.commits.findIndex(c => c.hash === hash);
-  function onRowDown(e, c) {
+  const idxOf = (hash: string) => logState?.commits.findIndex(c => c.hash === hash) ?? -1;
+  function onRowDown(e: MouseEvent, c: ViewCommit) {
+    const S = logState;
+    if (!S) return;
     if (e.button !== 0) return;
     el.rows.focus();
     if (e.shiftKey && anchor) {
@@ -837,11 +915,13 @@
       select(selected.includes(c.hash) ? selected.filter(x => x !== c.hash) : [...selected, c.hash]);
     } else { anchor = c.hash; select([c.hash]); }
   }
-  function select(hashes, scroll) {
+  function select(hashes: string[], scroll = false) {
+    const S = logState;
+    if (!S) return;
     const order = new Map(S.commits.map((c, i) => [c.hash, i]));
-    selected = hashes.slice().sort((a, b) => order.get(a) - order.get(b));
-    el.rows.querySelectorAll('.row').forEach(r => r.classList.toggle('sel', selected.includes(r.dataset.h)));
-    if (scroll && selected[0]) { const r = el.rows.querySelector(`.row[data-h="${selected[0]}"]`); if (r) r.scrollIntoView({ block: 'center' }); }
+    selected = hashes.slice().sort((a, b) => order.get(a)! - order.get(b)!);
+    el.rows.querySelectorAll<HTMLElement>('.row').forEach(r => r.classList.toggle('sel', selected.includes(r.dataset.h || '')));
+    if (scroll && selected[0]) { const r = el.rows.querySelector<HTMLElement>(`.row[data-h="${selected[0]}"]`); if (r) r.scrollIntoView({ block: 'center' }); }
     selFile = null;
     layout();
     details = null;
@@ -850,14 +930,17 @@
     detailRequest++;
     if (selected.length) post({ type: 'select', id: detailRequest, hashes: selected, root: S.repos[S.repo].root });
   }
-  function commit(hash) { return S.commits.find(c => c.hash === hash); }
+  function commit(hash: string) { return logState?.commits.find(c => c.hash === hash); }
   function goParent() { const c = commit(selected[0]); if (!c || !c.parents[0]) return; const p = c.parents[0]; if (commit(p)) { anchor = p; select([p], true); } }
   function goChild() {
+    const S = logState;
+    if (!S) return;
     const i = idxOf(selected[0]); if (i < 0) return;
     for (let k = i - 1; k >= 0; k--) if (S.commits[k].parents.includes(selected[0])) { anchor = S.commits[k].hash; select([anchor], true); return; }
   }
-  function onRowsKey(e) {
-    if (!S) return;
+  function onRowsKey(e: KeyboardEvent) {
+    const S = logState;
+    if (!S?.commits.length) return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -866,7 +949,7 @@
       const hsh = S.commits[n].hash;
       if (e.shiftKey && anchor) { const a = idxOf(anchor); select(S.commits.slice(Math.min(a, n), Math.max(a, n) + 1).map(x => x.hash)); }
       else { anchor = hsh; select([hsh]); }
-      const r = el.rows.querySelector(`.row[data-h="${hsh}"]`); if (r) r.scrollIntoView({ block: 'nearest' });
+      const r = el.rows.querySelector<HTMLElement>(`.row[data-h="${hsh}"]`); if (r) r.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'ArrowRight') { e.preventDefault(); goParent(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); goChild(); }
     else if (e.key === 'F2') { e.preventDefault(); act('editMessage'); }
@@ -875,16 +958,18 @@
     else if (mod && e.code === 'KeyA') { e.preventDefault(); select(S.commits.map(c => c.hash)); }
   }
 
-  function act(action) { if (!selected.length) return; post({ type: 'commitAction', action, hashes: selected }); }
+  function act(action: string) { if (!selected.length) return; post({ type: 'commitAction', action, hashes: selected }); }
 
-  function commitMenu(e) {
-    const rows = selected.map(commit).filter(Boolean);
+  function commitMenu(e: MenuPosition) {
+    const S = logState;
+    if (!S) return;
+    const rows = selected.map(commit).filter(c => !!c);
     if (!rows.length) return;
     const one = rows.length === 1, r = rows[0];
     const allHead = rows.every(x => x.inHead), noMerge = rows.every(x => x.parents.length < 2);
     const isHead = one && r.hash === S.current.hash;
-    const parentInHead = one && r.parents[0] && (commit(r.parents[0]) ? commit(r.parents[0]).inHead : true);
-    const A = (a) => () => act(a);
+    const parentInHead = one && r.parents[0] && (commit(r.parents[0])?.inHead ?? true);
+    const A = (a: string) => () => act(a);
     menu(e, [
       { label: 'Copy Revision Number', k: '⌥⇧⌘C', run: A('copyHash') },
       { label: 'Create Patch…', run: A('patch') },
@@ -916,37 +1001,38 @@
   }
 
   // ----- details -----
-  function fileRow(f, onOpen, depth, showRange) {
+  function fileRow(f: DetailFile, onOpen: (file: DetailFile) => void, depth: number | undefined, showRange: boolean) {
+    const sourceHash = f.hash || (details && 'hash' in details ? details.hash : undefined);
     const i = f.path.lastIndexOf('/');
     const name = i < 0 ? f.path : f.path.slice(i + 1), dir = i < 0 ? '' : f.path.slice(0, i);
-    return h('div', { class: 'file' + (selFile === f ? ' sel' : ''), style: depth !== undefined ? `padding-left:${4 + depth * 14}px` : undefined, title: f.path + (f.oldPath ? ` (from ${f.oldPath})` : ''), onclick: (e) => { selFile = f; el.details.querySelectorAll('.file').forEach(x => x.classList.remove('sel')); e.currentTarget.classList.add('sel'); onOpen(f); } },
+    return h('div', { class: 'file' + (selFile === f ? ' sel' : ''), style: depth !== undefined ? `padding-left:${4 + depth * 14}px` : undefined, title: f.path + (f.oldPath ? ` (from ${f.oldPath})` : ''), onclick: (e) => { selFile = f; el.details.querySelectorAll<HTMLElement>('.file').forEach(x => x.classList.remove('sel')); e.currentTarget.classList.add('sel'); onOpen(f); } },
       h('span', { class: 'st st-' + f.status }, f.status), fileChip(f.path), h('span', { class: 'fn' }, name), dir && depth === undefined ? h('span', { class: 'dir' }, dir) : null,
-      showRange ? h('span', { class: 'range-end', title: f.parent + ' → ' + f.hash }, f.hash.slice(0, 8)) : null,
-      f.exists && details ? h('span', { class: 'spacer' }) : null,
-      f.exists && details ? h('button', { class: 'src', title: 'Open file at the lines changed in this commit', onclick: (e) => { e.stopPropagation(); post({ type: 'openSource', hash: details.hash, file: f }); } }, '↗') : null);
+      showRange && f.hash ? h('span', { class: 'range-end', title: f.parent + ' → ' + f.hash }, f.hash.slice(0, 8)) : null,
+      f.exists && sourceHash ? h('span', { class: 'spacer' }) : null,
+      f.exists && sourceHash ? h('button', { class: 'src', title: 'Open file at the lines changed in this commit', onclick: (e) => { e.stopPropagation(); post({ type: 'openSource', hash: sourceHash, file: f }); } }, '↗') : null);
   }
   /** Directory tree of files; single-child directory chains are compacted (a/b/c) like JetBrains. */
-  function buildTree(files) {
-    const root = { dirs: new Map(), files: [] };
+  function buildTree<F extends { path: string }>(files: F[]) {
+    const root: FileTreeNode<F> = { dirs: new Map(), files: [] };
     for (const f of files) {
       const parts = f.path.split('/'); parts.pop();
       let n = root;
-      for (const p of parts) { if (!n.dirs.has(p)) n.dirs.set(p, { dirs: new Map(), files: [] }); n = n.dirs.get(p); }
+      for (const p of parts) { if (!n.dirs.has(p)) n.dirs.set(p, { dirs: new Map(), files: [] }); n = n.dirs.get(p)!; }
       n.files.push(f);
     }
-    const compact = (name, n) => {
+    const compact = (name: string, n: FileTreeNode<F>) => {
       while (n.dirs.size === 1 && !n.files.length) { const [k, v] = [...n.dirs][0]; name += '/' + k; n = v; }
       return { name, n };
     };
-    const count = (n) => n.files.length + [...n.dirs.values()].reduce((a, d) => a + count(d), 0);
+    const count = (n: FileTreeNode<F>): number => n.files.length + [...n.dirs.values()].reduce((a, d) => a + count(d), 0);
     return { root, compact, count };
   }
   /** opts: row(file, depth), rerender(), ns (key prefix for collapsed dirs), indent (px), dirActs(files) */
-  function fileTree(files, opts) {
+  function fileTree<F extends { path: string }>(files: F[], opts: FileTreeOptions<F>) {
     const { root, compact, count } = buildTree(files);
-    const all = (n) => [...n.files, ...[...n.dirs.values()].flatMap(all)];
-    const out = [], indent = opts.indent || 4;
-    const walk = (n, depth, prefix) => {
+    const all = (n: FileTreeNode<F>): F[] => [...n.files, ...[...n.dirs.values()].flatMap(all)];
+    const out: HTMLElement[] = [], indent = opts.indent || 4;
+    const walk = (n: FileTreeNode<F>, depth: number, prefix: string) => {
       for (const [k, v] of [...n.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
         const c = compact(k, v), key = prefix + c.name;
         const collapsed = opts.closedDirs || ui.treeClosed;
@@ -964,11 +1050,12 @@
     walk(root, 0, '');
     return out;
   }
-  function setFileView(v) { ui.fileView = v; save(); renderDetails(); }
-  function commitMessage(message, c) {
+  function setFileView(v: TreeLayout) { ui.fileView = v; save(); renderDetails(); }
+  function commitMessage(message: ViewMessage, c: ViewCommit | undefined, multiple = false) {
+    if (!c) return h('section', { class: 'commit-message' }, message.body);
     const [subject, ...rest] = message.body.split('\n');
     const body = rest.join('\n').trim();
-    const long = !details.messages && (body.split('\n').length > 6 || body.length > 600);
+    const long = !multiple && (body.split('\n').length > 6 || body.length > 600);
     const refs = c.refs.map(r => h('span', { class: 'badge ' + r.type, title: r.name, style: 'border-color:currentColor' }, r.type === 'tag' ? '🏷 ' + r.name : r.name));
     return h('section', { class: 'commit-message' },
       h('div', { class: 'subject' }, subject),
@@ -980,14 +1067,16 @@
     );
   }
   function renderDetails() {
+    const S = logState;
     if (!S) return;
-    if (!details || details.error) {
+    const root = S.repos[S.repo].root;
+    if (!details || 'error' in details) {
       put(el.details, h('div', { class: 'empty' }, details?.error || (selected.length ? 'Loading…' : 'Select a commit to see details')));
       return;
     }
-    const { files, messages } = details;
+    const { files, messages, hash } = details;
     const showRange = files.some(f => f.hash !== files[0].hash);
-    const row = (f, depth) => fileRow(f, openF, depth, showRange);
+    const row = (f: DetailFile, depth?: number) => fileRow(f, openF, depth, showRange);
     const commits = new Map(S.commits.map(c => [c.hash, c]));
     put(el.details,
       h('button', { class: 'd-close', title: 'Close details', onclick: () => { anchor = null; select([]); } }, '✕'),
@@ -997,10 +1086,11 @@
           h('button', { class: ui.fileView === 'list' ? 'on' : '', title: 'Show as list', onclick: () => setFileView('list') }, '☰ List'),
           h('button', { class: ui.fileView === 'tree' ? 'on' : '', title: 'Group by directory', onclick: () => setFileView('tree') }, '🗂 Tree'))),
       ui.fileView === 'tree' ? fileTree(files, { row, rerender: renderDetails }) : files.map(f => row(f)),
-      messages?.map(m => commitMessage(m, commits.get(m.hash)))
+      messages?.map(m => commitMessage(m, commits.get(m.hash), true))
     );
-    function openF(f) {
-      post({ type: 'openCommitFile', root: S.repos[S.repo].root, hash: f.hash || details.hash, parent: f.parent, file: f });
+    function openF(f: DetailFile) {
+      const revision = f.hash || hash;
+      if (revision) post({ type: 'openCommitFile', root, hash: revision, parent: f.parent, file: f });
     }
   }
 
@@ -1009,13 +1099,16 @@
   // building thousands of rows on every refresh makes the panel sluggish; render the rest on demand
   const MAX_ROWS = 300;
   function renderChanges() {
+    const S = logState;
+    if (!S) return;
     const st = S.status;
     const merge = st.filter(e => e.conflicted);
     const staged = st.filter(e => e.staged);
     const changes = st.filter(e => !e.conflicted && e.changed);
-    const act = (icon, title, fn) => h('button', { class: 'act', title, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon);
+    const act = (icon: string, title: string, fn: () => void) => h('button', { class: 'act', title, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon);
     const tree = ui.chgView === 'tree';
-    const section = (key, title, list, actions, row, dirActs) => {
+    const section = (key: string, title: string, list: ViewEntry[], actions: HTMLElement[],
+      row: (file: ViewEntry, depth?: number) => HTMLElement, dirActs?: FileTreeOptions<ViewEntry>['dirActs']) => {
       if (!list.length) return [];
       const closed = !!ui.collapsed['chg-' + key];
       return [h('div', { class: 'sec', onclick: () => { ui.collapsed['chg-' + key] = !closed; save(); renderChanges(); } },
@@ -1027,7 +1120,7 @@
         ...(!closed && !ui.showAll[key] && list.length > MAX_ROWS ? [h('div', { class: 'file more-files' },
           h('button', { class: 'secondary', onclick: () => { ui.showAll[key] = true; renderChanges(); } }, `Show ${list.length - MAX_ROWS} more files…`))] : [])];
     };
-    const row = (e, kind, depth) => {
+    const row = (e: ViewEntry, kind: string, depth?: number) => {
       const letter = kind === 'merge' ? '!' : kind === 'staged' ? e.index : e.untracked ? 'U' : e.work;
       const cls = kind === 'merge' ? 'st-conf' : e.untracked && kind === 'changes' ? 'st-untracked' : 'st-' + letter;
       const i = e.path.lastIndexOf('/');
@@ -1037,10 +1130,10 @@
           ? [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('−', 'Unstage Changes', () => post({ type: 'unstage', entries: [e] }))]
           : [act('⎘', 'Open File', () => post({ type: 'openConflict', path: e.path })), act('↩', 'Discard Changes', () => post({ type: 'discard', entries: [e] })), act('+', 'Stage Changes', () => post({ type: 'stage', entries: [e] }))];
       const key = kind + ':' + e.path;
-      const pick = (ev) => { selChg = key; el.changes.querySelectorAll('.file.sel').forEach(x => x.classList.remove('sel')); ev.currentTarget.classList.add('sel'); };
+      const pick = (ev: ViewEvent<MouseEvent, HTMLElement>) => { selChg = key; el.changes.querySelectorAll<HTMLElement>('.file.sel').forEach(x => x.classList.remove('sel')); ev.currentTarget.classList.add('sel'); };
       return h('div', { class: 'file chg' + (e.work === 'D' && kind === 'changes' || e.index === 'D' && kind === 'staged' ? ' deleted' : '') + (selChg === key ? ' sel' : ''), title: e.path + (e.oldPath ? ` ← ${e.oldPath}` : ''),
         style: depth !== undefined ? `padding-left:${22 + depth * 14}px` : undefined,
-        onclick: (ev) => { pick(ev); kind === 'merge' ? post({ type: 'resolve', action: 'merge', paths: [e.path] }) : post({ type: 'openChange', entry: e, staged: kind === 'staged' }); },
+        onclick: (ev) => { pick(ev); if (kind === 'merge') post({ type: 'resolve', action: 'merge', paths: [e.path] }); else post({ type: 'openChange', entry: e, staged: kind === 'staged' }); },
         oncontextmenu: (ev) => { ev.preventDefault(); pick(ev); changeMenu(ev, e, kind); } },
         fileChip(e.path), h('span', { class: 'fn' }, i < 0 ? e.path : e.path.slice(i + 1)), i >= 0 && depth === undefined ? h('span', { class: 'dir' }, e.path.slice(0, i)) : null,
         h('div', { class: 'spacer' }), h('span', { class: 'acts' }, acts), h('span', { class: 'st ' + cls }, letter));
@@ -1056,14 +1149,14 @@
           act('+', 'Stage Folder', () => post({ type: 'stage', entries: fs }))])
     ];
     // List / Tree switch lives in the first section header (no extra row)
-    if (kids.length) kids[0].querySelector('.acts').before(h('div', { class: 'seg chg-view', onclick: (ev) => ev.stopPropagation() },
+    if (kids.length) kids[0].querySelector<HTMLElement>('.acts')!.before(h('div', { class: 'seg chg-view', onclick: (ev) => ev.stopPropagation() },
       h('button', { class: tree ? '' : 'on', title: 'View as list', onclick: () => setChgView('list') }, '☰'),
       h('button', { class: tree ? 'on' : '', title: 'View as tree', onclick: () => setChgView('tree') }, '🗂')));
     el.changes.replaceChildren(...(kids.length ? kids : [h('div', { class: 'empty' }, 'No local changes.')]));
     updateCommitButtons();
   }
-  function setChgView(v) { ui.chgView = v; save(); renderChanges(); }
-  function changeMenu(e, en, kind) {
+  function setChgView(v: TreeLayout) { ui.chgView = v; save(); renderChanges(); }
+  function changeMenu(e: MenuPosition, en: ViewEntry, kind: string) {
     if (kind === 'merge') return menu(e, [
       { label: 'Resolve Conflicts…', run: () => post({ type: 'resolve', action: 'merge', paths: [en.path] }) },
       { label: 'Accept Yours', run: () => post({ type: 'resolve', action: 'ours', paths: [en.path] }) },
@@ -1087,7 +1180,8 @@
     ]);
   }
   function updateCommitButtons() {
-    if (!S || S.noRepo) return;
+    const S = active;
+    if (!S) return;
     const n = S.status.filter(e => e.staged).length;
     const any = S.status.some(e => e.changed && !e.conflicted);
     // like VS Code: with nothing staged, Commit offers to stage everything first
@@ -1098,7 +1192,6 @@
       el.reviewAmend.disabled = !S.current.hash;
     }
     el.btnCommit.disabled = !ok || (REVIEW && S.status.some(e => e.conflicted)); el.btnMore.disabled = !ok && !ui.amend && !S.status.length;
-    el.btnCommit._ok = !el.btnCommit.disabled;
     if (!el.gen.classList.contains('busy')) {
       el.gen.disabled = n === 0 && !any;
       el.gen.title = n ? 'Generate commit message from staged changes' : 'Generate commit message from all changes';
@@ -1108,15 +1201,17 @@
     el.msg.placeholder = ui.amend ? 'Message for the amended commit' : REVIEW
       ? 'Message (' + (navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+') + 'Enter to commit)' : `Message (${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'}Enter to commit on "${S.current.name}")`;
   }
-  function doCommit(push) {
-    if (REVIEW) review.setBusy(true);
+  function doCommit(push: boolean) {
+    const S = active;
+    if (!S) return;
+    review?.setBusy(true);
     post({ type: 'commit', root: S.repos[S.repo].root, head: S.current, message: el.msg.value, amend: ui.amend, push });
     if (!REVIEW) setAmend(false);
   }
-  function setAmend(on) { ui.amend = on; if (on && !el.msg.value.trim()) post({ type: 'amendMessage' }); updateCommitButtons(); }
+  function setAmend(on: boolean) { ui.amend = on; if (on && !el.msg.value.trim()) post({ type: 'amendMessage' }); updateCommitButtons(); }
   function commitMore() {
     const r = el.btnMore.getBoundingClientRect();
-    const ok = el.btnCommit._ok;
+    const ok = !el.btnCommit.disabled;
     menu({ clientX: r.right, clientY: r.top }, [
       { label: ui.amend ? 'Amend Commit' : 'Commit', run: () => doCommit(false), off: !ok },
       { label: ui.amend ? 'Amend Commit and Push…' : 'Commit and Push…', run: () => doCommit(true), off: !ok },
@@ -1124,14 +1219,14 @@
       { label: (ui.amend ? '✓ ' : '') + 'Amend Last Commit', run: () => setAmend(!ui.amend) }
     ], true);
   }
-  el.msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && el.btnCommit._ok) { e.preventDefault(); doCommit(false); } });
+  el.msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !el.btnCommit.disabled) { e.preventDefault(); doCommit(false); } });
 
   // ---------- context menu ----------
-  let curMenu = null;
+  let curMenu: HTMLDivElement | null = null;
   function closeMenu() { if (curMenu) { curMenu.remove(); curMenu = null; } }
-  function menu(e, items, above) {
+  function menu(e: MenuPosition, items: MenuItem[], above = false) {
     closeMenu();
-    const origin = e.currentTarget?.closest('.b-item, .review-name, .file, button') || document.activeElement;
+    const origin = (e.currentTarget as HTMLElement | null)?.closest<HTMLElement>('.b-item, .review-name, .file, button') || document.activeElement as HTMLElement | null;
     const m = h('div', { class: 'menu', role: 'menu', tabindex: '-1' }, items.map(it => it === '-' ? h('div', { class: 'msep', role: 'separator' }) :
       h('div', { class: 'mi' + (it.off ? ' off' : ''), role: 'menuitem', tabindex: '-1', 'aria-disabled': String(!!it.off), title: it.title, onclick: () => { if (it.off) return; closeMenu(); it.run(); } }, h('span', null, (it.icon ? it.icon + ' ' : '') + it.label), it.k ? h('span', { class: 'k' }, it.k) : null)));
     document.body.append(m);
@@ -1139,9 +1234,9 @@
     m.style.left = Math.max(0, Math.min(above ? e.clientX - r.width : e.clientX, innerWidth - r.width - 4)) + 'px';
     m.style.top = Math.max(0, above ? e.clientY - r.height - 2 : Math.min(e.clientY, innerHeight - r.height - 4)) + 'px';
     curMenu = m;
-    const options = [...m.querySelectorAll('.mi:not(.off)')];
+    const options = [...m.querySelectorAll<HTMLElement>('.mi:not(.off)')];
     m.addEventListener('keydown', ev => {
-      const index = options.indexOf(document.activeElement);
+      const index = options.findIndex(option => option === document.activeElement);
       const last = options.length - 1;
       switch (ev.key) {
         case 'ArrowDown': options[index === last ? 0 : index + 1]?.focus(); break;
@@ -1149,7 +1244,7 @@
         case 'Home': options[0]?.focus(); break;
         case 'End': options[last]?.focus(); break;
         case 'Enter': case ' ': options[index]?.click(); break;
-        case 'Escape': case 'Tab': closeMenu(); origin.focus?.(); break;
+        case 'Escape': case 'Tab': closeMenu(); origin?.focus?.(); break;
         default: return;
       }
       ev.preventDefault();
@@ -1157,13 +1252,13 @@
     });
     m.focus({ preventScroll: true });
   }
-  window.addEventListener('mousedown', (e) => { if (curMenu && !curMenu.contains(e.target)) closeMenu(); });
+  window.addEventListener('mousedown', (e) => { if (curMenu && !curMenu.contains(e.target as Node | null)) closeMenu(); });
   window.addEventListener('blur', closeMenu);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
-  window.addEventListener('contextmenu', (e) => { if (!e.target.closest('.row, .b-item, .file')) e.preventDefault(); });
+  window.addEventListener('contextmenu', (e) => { if (!(e.target as HTMLElement).closest('.row, .b-item, .file')) e.preventDefault(); });
 
   // ---------- conflicts dialog (live, follows state) ----------
-  let conf = null;   // { ov, sel: Set<path>, anchor }
+  let conf: { ov: HTMLDivElement; sel: Set<string>; anchor: number | null } | null = null;
   function showConflicts() {
     if (conf) return;
     conf = { ov: h('div', { class: 'overlay' }), sel: new Set(), anchor: null };
@@ -1173,13 +1268,14 @@
   }
   function closeConflicts() { if (conf) { conf.ov.remove(); conf = null; } }
   function renderConflicts() {
-    if (!conf || !S || S.noRepo) return;
+    const S = active, dialog = conf;
+    if (!dialog || !S) return;
     const list = S.conflicts;
     const have = new Set(list.map(c => c.path));
-    conf.sel = new Set([...conf.sel].filter(p => have.has(p)));
-    if (!conf.sel.size && list.length) conf.sel.add(list[0].path);
-    const sel = () => list.filter(c => conf.sel.has(c.path)).map(c => c.path);
-    const send = (action) => post({ type: 'resolve', action, paths: sel() });
+    dialog.sel = new Set([...dialog.sel].filter(p => have.has(p)));
+    if (!dialog.sel.size && list.length) dialog.sel.add(list[0].path);
+    const sel = () => list.filter(c => dialog.sel.has(c.path)).map(c => c.path);
+    const send = (action: import('../lib/providerTypes').Resolution) => post({ type: 'resolve', action, paths: sel() });
     const L = S.labels || { ours: 'Yours', theirs: 'Theirs' };
     let content;
     if (!list.length) {
@@ -1188,17 +1284,17 @@
         h('div', { class: 'btns' }, h('button', { class: 'secondary', onclick: closeConflicts }, 'Close'),
           S.op ? h('button', { class: 'primary', onclick: () => { closeConflicts(); post({ type: 'op', action: 'continue' }); } }, `Continue ${label}`) : null)];
     } else {
-      const rows = list.map((c, i) => h('tr', { class: conf.sel.has(c.path) ? 'sel' : '', 'data-p': c.path,
+      const rows = list.map((c, i) => h('tr', { class: dialog.sel.has(c.path) ? 'sel' : '', 'data-p': c.path,
         onmousedown: (e) => {
-          if (e.shiftKey && conf.anchor !== null) { const a = Math.min(conf.anchor, i), b = Math.max(conf.anchor, i); conf.sel = new Set(list.slice(a, b + 1).map(x => x.path)); }
-          else if (e.metaKey || e.ctrlKey) { conf.anchor = i; conf.sel.has(c.path) ? conf.sel.delete(c.path) : conf.sel.add(c.path); }
-          else { conf.anchor = i; conf.sel = new Set([c.path]); }
+          if (e.shiftKey && dialog.anchor !== null) { const a = Math.min(dialog.anchor, i), b = Math.max(dialog.anchor, i); dialog.sel = new Set(list.slice(a, b + 1).map(x => x.path)); }
+          else if (e.metaKey || e.ctrlKey) { dialog.anchor = i; if (dialog.sel.has(c.path)) dialog.sel.delete(c.path); else dialog.sel.add(c.path); }
+          else { dialog.anchor = i; dialog.sel = new Set([c.path]); }
           renderConflicts();
         },
         ondblclick: () => post({ type: 'resolve', action: 'merge', paths: [c.path] }) },
         h('td', { class: 'nm', title: c.path }, h('span', { class: 'st st-conf' }, '!'), ' ', c.path.split('/').pop(), h('span', { class: 'dir' }, c.path.includes('/') ? '  ' + c.path.slice(0, c.path.lastIndexOf('/')) : '')),
         h('td', { class: 'sd sd-' + c.ours }, c.ours), h('td', { class: 'sd sd-' + c.theirs }, c.theirs)));
-      const n = conf.sel.size;
+      const n = dialog.sel.size;
       content = [
         h('div', { class: 'conf-body' },
           h('div', { class: 'conf-table' }, h('table', null,
@@ -1211,21 +1307,24 @@
         h('div', { class: 'meta dim' }, `Yours: ${L.ours}  ·  Theirs: ${L.theirs}`),
         h('div', { class: 'btns' }, h('button', { class: 'secondary', onclick: closeConflicts }, 'Close'))];
     }
-    conf.ov.replaceChildren(h('div', { class: 'dialog conflicts', tabindex: '-1' }, h('h3', null, 'Conflicts'), ...content));
+    dialog.ov.replaceChildren(h('div', { class: 'dialog conflicts', tabindex: '-1' }, h('h3', null, 'Conflicts'), ...content));
   }
 
   // ---------- modals ----------
-  function showModal(m) {
-    const done = (value) => { ov.remove(); post({ type: 'modalResult', id: m.id, value }); };
-    let body, getValue, title = m.data.title, ok = m.data.ok;
+  function showModal(m: HostDialog) {
+    type ModalResults = import('../lib/providerTypes').ModalResults;
+    type ModalValue = ModalResults[keyof ModalResults];
+    const done = (value: ModalValue | null) => { ov.remove(); post({ type: 'modalResult', id: m.id, value }); };
+    let body: HTMLElement[], getValue: () => ModalValue | undefined;
+    let title: string | undefined, ok: string | undefined;
     if (m.kind === 'merge') {
       title = `Merge into ${m.data.current}`; ok = 'Merge';
-      const opts = { mode: 'default', noCommit: false, noVerify: false, unrelated: false };
+      const opts: import('../lib/git').MergeOptions = { mode: 'default', noCommit: false, noVerify: false, unrelated: false };
       const names = m.data.names;
       const sel = h('select', { class: 'grow' }, names.map(n => h('option', { value: n, selected: n === m.data.branch }, n)));
       const msg = h('textarea', { class: 'hidden', placeholder: 'Commit message (-m)', style: 'min-height:70px' });
-      const chk = (key, label, title) => h('label', { class: 'opt', title }, h('input', { type: 'checkbox', onchange: (e) => { opts[key] = e.target.checked; } }), ' ' + label);
-      const mode = h('select', { onchange: (e) => { opts.mode = e.target.value; } },
+      const chk = (key: 'noCommit' | 'noVerify' | 'unrelated', label: string, title: string) => h('label', { class: 'opt', title }, h('input', { type: 'checkbox', onchange: (e) => { opts[key] = e.target.checked; } }), ' ' + label);
+      const mode = h('select', { onchange: (e) => { opts.mode = e.target.value as typeof opts.mode; } },
         [['default', 'Fast-forward if possible'], ['no-ff', '--no-ff  Always create a merge commit'], ['ff-only', '--ff-only  Fast-forward only'], ['squash', '--squash  Squash commits']]
           .map(([v, t]) => h('option', { value: v }, t)));
       const msgChk = h('label', { class: 'opt' }, h('input', { type: 'checkbox', onchange: (e) => { msg.classList.toggle('hidden', !e.target.checked); if (e.target.checked) msg.focus(); } }), ' -m  Commit message');
@@ -1266,6 +1365,7 @@
       getValue = () => okBtn.disabled ? undefined : ({ owner: owner.value, name: name.value.trim(), isPrivate: priv.checked, remote: remote.value.trim(), description: desc.value.trim() });
       setTimeout(() => { check(); name.focus(); name.select(); }, 0);
     } else if (m.kind === 'text') {
+      title = m.data.title; ok = m.data.ok;
       const ta = h('textarea', { value: m.data.value });
       body = [ta]; getValue = () => ({ message: ta.value });
       setTimeout(() => ta.focus(), 0);
@@ -1274,7 +1374,7 @@
       const list = h('div', { class: 'rb-list' });
       const draw = () => {
         list.replaceChildren(...entries.map((en, i) => h('div', { class: 'rb ' + en.action },
-          h('select', { onchange: (e) => { en.action = e.target.value; draw(); } }, ['pick', 'squash', 'fixup', 'drop'].map(a => h('option', { value: a, selected: a === en.action }, a))),
+          h('select', { onchange: (e) => { en.action = e.target.value as typeof en.action; draw(); } }, ['pick', 'squash', 'fixup', 'drop'].map(a => h('option', { value: a, selected: a === en.action }, a))),
           h('span', { class: 'hash' }, en.hash.slice(0, 8)), h('span', { class: 's', title: en.subject }, en.subject),
           h('button', { title: 'Move newer', disabled: i === 0, onclick: () => { [entries[i - 1], entries[i]] = [entries[i], entries[i - 1]]; draw(); } }, '↑'),
           h('button', { title: 'Move older', disabled: i === entries.length - 1, onclick: () => { [entries[i + 1], entries[i]] = [entries[i], entries[i + 1]]; draw(); } }, '↓'))));
@@ -1290,7 +1390,7 @@
       h('div', { class: 'btns' }, h('button', { class: 'secondary', onclick: () => done(null) }, 'Cancel'), okBtn)));
     ov.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') done(null);
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || (m.kind === 'share' && e.target.tagName === 'INPUT'))) submit();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || (m.kind === 'share' && (e.target as HTMLElement).tagName === 'INPUT'))) submit();
     });
     document.body.append(ov);
   }

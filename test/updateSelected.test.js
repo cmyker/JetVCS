@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const { fixture } = require('./fixture');
-const { updateSelected } = require('../lib/updateSelected');
+const { updateSelected } = require('../dist/lib/updateSelected');
 
 const localRef = name => 'refs/heads/' + name;
 

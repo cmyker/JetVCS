@@ -1,13 +1,19 @@
-'use strict';
+import { randomUUID } from 'node:crypto';
+import type { Git } from './git';
 
-const { randomUUID } = require('node:crypto');
+export interface UpdateTarget {
+    oid: string;
+    remote: string;
+    source: string;
+    tracking: string;
+}
 
 const localPrefix = 'refs/heads/';
 const targetFormat = ['refname', 'objectname', 'symref', 'worktreepath', 'upstream',
     'upstream:remotename', 'upstream:remoteref'].map(field => '%(' + field + ')').join('%00');
 const fetchArgs = ['fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-write-fetch-head'];
 
-async function readTarget(git, ref) {
+export async function readTarget(git: Git, ref: string): Promise<UpdateTarget> {
     if (typeof ref !== 'string' || !ref.startsWith(localPrefix))
         throw new Error('Select a local branch to update.');
     await git.run(['check-ref-format', ref]);
@@ -22,21 +28,11 @@ async function readTarget(git, ref) {
     return { oid, remote, source, tracking };
 }
 
-async function isAncestor(git, older, newer) {
-    try {
-        await git.run(['merge-base', '--is-ancestor', older, newer]);
-        return true;
-    } catch (error) {
-        if (error.code === 1) return false;
-        throw error;
-    }
-}
-
-function sameTarget(a, b) {
+function sameTarget(a: UpdateTarget, b: UpdateTarget) {
     return a.oid === b.oid && a.remote === b.remote && a.source === b.source && a.tracking === b.tracking;
 }
 
-async function updateBranch(git, ref, expected) {
+export async function updateBranch(git: Git, ref: string, expected?: UpdateTarget) {
     const original = await readTarget(git, ref);
     const name = ref.slice(localPrefix.length);
     if (expected && !sameTarget(original, expected))
@@ -56,8 +52,8 @@ async function updateBranch(git, ref, expected) {
         if (!sameTarget(current, original))
             throw new Error(`${name} changed during fetch. Refresh and retry.`);
         if (tip === current.oid) return `${name} is up to date with ${upstream}.`;
-        if (await isAncestor(git, tip, current.oid)) return `${name} is ahead of ${upstream}.`;
-        if (!(await isAncestor(git, current.oid, tip)))
+        if (await git.isAncestor(tip, current.oid)) return `${name} is ahead of ${upstream}.`;
+        if (!(await git.isAncestor(current.oid, tip)))
             throw new Error(`${name} and ${upstream} have diverged. Open ${name} to merge or rebase.`);
         // Native fetch enforces branch occupancy and fast-forward checks again at promotion.
         await git.run([...fetchArgs, '--refmap=', '--', '.', tip + ':' + ref]);
@@ -66,5 +62,3 @@ async function updateBranch(git, ref, expected) {
         await git.run(['update-ref', '--no-deref', '-d', snapshot]);
     }
 }
-
-module.exports = { readTarget, updateBranch };

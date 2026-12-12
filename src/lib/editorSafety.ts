@@ -1,14 +1,12 @@
-'use strict';
-
-const fs = require('node:fs');
-const path = require('node:path');
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 // A workspace may use a symlink to the repository. Compare dirty editor paths
 // against the canonical root as well as the literal path, including deleted files.
-function assertSaved(vscode, git, names) {
+export function assertSaved(vscode: typeof import('vscode'), git: { root: string }, names: readonly string[]) {
     const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === 'file');
     if (!dirty.length) return;
-    const canonical = file => {
+    const canonical = (file: string) => {
         try { return fs.realpathSync.native(file); }
         catch { return path.resolve(file); }
     };
@@ -21,5 +19,3 @@ function assertSaved(vscode, git, names) {
             throw Object.assign(new Error('Save or revert unsaved editor changes in ' + path.basename(file) + ' and retry.'), { code: 'DIRTY_EDITOR' });
     }
 }
-
-module.exports = { assertSaved };

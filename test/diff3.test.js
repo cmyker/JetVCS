@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { diffLines, merge3, splitText, mapRange } = require('../lib/diff3');
+const { diffLines, merge3, splitText, mapRange } = require('../dist/lib/diff3');
 
 // Short repeated lines expose ambiguous alignments. Exhaustive pairs/triples
 // avoid relying on one particular tie-break between equally short diffs.

@@ -10,7 +10,7 @@ const { fixture } = require('./fixture');
 const packageJSON = require('../package.json');
 
 const vscode = require('./vscode');
-const extension = require('../lib/extension');
+const extension = require('../dist/lib/extension');
 
 class Uri {
     static file(fsPath) { return Uri.from({ fsPath, scheme: 'file' }); }
@@ -192,7 +192,7 @@ test('sequence editor requires the prepared plan and copies its exact contents',
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jetvcs-sequence-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const src = path.join(dir, 'new plan'), target = path.join(dir, 'todo');
-    const run = (source, ...args) => spawnSync(process.execPath, [require.resolve('../lib/seqeditor'), ...args],
+    const run = (source, ...args) => spawnSync(process.execPath, [require.resolve('../dist/lib/seqeditor'), ...args],
         { env: { ...process.env, JETVCS_TODO: source } });
     fs.writeFileSync(src, 'pick deadbeef\n');
     fs.writeFileSync(target, 'original plan\n');

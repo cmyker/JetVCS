@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fixture } = require('./fixture');
 const vscode = require('./vscode');
-const { JetVCSProvider } = require('../lib/provider');
+const { JetVCSProvider } = require('../dist/lib/provider');
 
 function host(t, folders = []) {
     const commands = [], errors = [], warnings = [], state = new Map();

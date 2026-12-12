@@ -1,13 +1,36 @@
-'use strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { GitError, type Git, type Status } from './git';
 
-const { createHash } = require('node:crypto');
-const fs = require('node:fs/promises');
-const path = require('node:path');
+export interface ReviewRequest {
+    file: string;
+    staged: boolean;
+    action: 'rollback' | 'include' | 'exclude';
+    index?: number;
+    token: string;
+}
+
+export type ReviewPatch = {
+    header: string;
+    hunks: string[];
+    partial: boolean;
+    token: string;
+    rollbackToken?: string;
+    notice?: never;
+} | {
+    notice: string;
+    rollbackToken?: string;
+    header?: never;
+    hunks?: never;
+    partial?: never;
+    token?: never;
+};
 
 const limit = 512 * 1024;
-const snapshotKeys = ['index', 'work', 'oldPath', 'headBlob', 'indexBlob', 'headMode', 'indexMode', 'workMode'];
+const snapshotKeys = ['index', 'work', 'oldPath', 'headBlob', 'indexBlob', 'headMode', 'indexMode', 'workMode'] as const;
 
-async function reviewEntry(git, name, staged) {
+export async function reviewEntry(git: Git, name: string, staged: boolean) {
     // A staged deletion and a new untracked file can share the same path.
     const entry = (await git.status()).find(e => e.path === name && !e.conflicted && (staged ? e.index : e.work) !== '.');
     if (!entry)
@@ -17,7 +40,7 @@ async function reviewEntry(git, name, staged) {
 
 // Restore/checkout can remove a directory (including ignored files) when the
 // index contains a file there. Never follow a symlink through a parent either.
-async function workingSnapshot(git, name) {
+export async function workingSnapshot(git: Git, name: string) {
     if (typeof name !== 'string' || name.includes('\0') || path.isAbsolute(name)
         || (path.sep === '\\' && name.includes('\\')))
         throw new Error('Expected a repository-relative file path.');
@@ -30,23 +53,23 @@ async function workingSnapshot(git, name) {
         try {
             stat = await fs.lstat(target, { bigint: true });
         } catch (error) {
-            if (error.code === 'ENOENT') return 'missing';
+            if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 'missing';
             throw error;
         }
         if (i < parts.length - 1 && !stat.isDirectory())
             throw new Error('Cannot restore ' + name + ' because its parent is no longer a directory.');
     }
-    if (!stat.isFile() && !stat.isSymbolicLink())
+    if (!stat || (!stat.isFile() && !stat.isSymbolicLink()))
         throw new Error('Cannot restore ' + name + ' over a directory or special file.');
     return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
-async function rollbackSnapshot(git, entry) {
+async function rollbackSnapshot(git: Git, entry: Status) {
     const stamp = await workingSnapshot(git, entry.path);
     return createHash('sha256').update(JSON.stringify([git.root, entry, stamp])).digest('hex');
 }
 
-async function rollbackReviewFile(git, request) {
+export async function rollbackReviewFile(git: Git, request: ReviewRequest) {
     if (request.action !== 'rollback' || request.staged !== false || request.index !== undefined)
         throw new Error('Only whole unstaged changes can be rolled back here.');
     const entry = await reviewEntry(git, request.file, false);
@@ -58,19 +81,19 @@ async function rollbackReviewFile(git, request) {
 // Literal pathspecs still recurse through directories. Adding a child can also
 // remove the tracked file that occupied its parent. Block unintended descendants
 // and ancestors before any part of the selected group reaches Git.
-function checkPathOverlap(current, paths, include, addAll) {
-    const parents = new Set();
-    function ancestors(name, visit) {
+function checkPathOverlap(current: Map<string, Status>, paths: Set<string>, include: boolean, addAll: boolean) {
+    const parents = new Set<string>();
+    function ancestors(name: string, visit: (parent: string) => void) {
         for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1))
             visit(name.slice(0, i));
     }
     for (const name of paths) ancestors(name, p => parents.add(p));
-    const reject = name => {
+    const reject = (name: string) => {
         throw new Error('This selection would also change ' + name + '. Review the related paths together.');
     };
     for (const entry of current.values()) {
         if (include ? entry.work === '.' || (!addAll && entry.untracked) : entry.index === '.') continue;
-        const names = !include && entry.index === 'R' ? [entry.path, entry.oldPath] : [entry.path];
+        const names = !include && entry.index === 'R' ? [entry.path, entry.oldPath!] : [entry.path];
         for (const name of names) {
             if (paths.has(name)) continue;
             if (parents.has(name) && (include ? entry.work === 'D' : entry.index !== 'D')) reject(name);
@@ -81,12 +104,12 @@ function checkPathOverlap(current, paths, include, addAll) {
 
 // Apply one checkbox operation to exactly the displayed paths, even for a
 // collapsed group. Recheck the index before changing any part of the selection.
-async function setReviewInclusion(git, snapshots, include) {
+export async function setReviewInclusion(git: Git, snapshots: Status[], include: boolean) {
     if (!Array.isArray(snapshots) || !snapshots.length || typeof include !== 'boolean')
         throw new Error('Select files to include or exclude.');
-    const key = e => (e.untracked ? 'new:' : 'file:') + e.path;
+    const key = (e: Status) => (e.untracked ? 'new:' : 'file:') + e.path;
     const current = new Map((await git.status()).map(e => [key(e), e]));
-    const paths = new Set();
+    const paths = new Set<string>();
     for (const snapshot of snapshots) {
         const e = current.get(key(snapshot));
         if (!e || e.conflicted || snapshotKeys.some(k => e[k] !== snapshot[k]))
@@ -97,7 +120,7 @@ async function setReviewInclusion(git, snapshots, include) {
                 throw new Error('A deletion is staged for ' + e.path + '. Exclude the deletion before including its replacement.');
         } else {
             if (e.index === '.') continue;
-            if (e.index === 'R') paths.add(e.oldPath);
+            if (e.index === 'R') paths.add(e.oldPath!);
         }
         paths.add(e.path);
     }
@@ -109,7 +132,7 @@ async function setReviewInclusion(git, snapshots, include) {
     await git.runPaths(args, [...paths]);
 }
 
-async function reviewPatch(git, name, staged) {
+export async function reviewPatch(git: Git, name: string, staged: boolean): Promise<ReviewPatch> {
     const entry = await reviewEntry(git, name, staged);
     const args = ['--literal-pathspecs', '-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-ext-diff',
         '--no-textconv', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/', '--unified=3',
@@ -129,6 +152,7 @@ async function reviewPatch(git, name, staged) {
     try {
         patch = await git.run(args, { maxBuffer: limit });
     } catch (e) {
+        if (!(e instanceof GitError)) throw e;
         if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { notice: 'This diff is too large for the inline preview.', rollbackToken };
         if (!entry.untracked || e.code !== 1) throw e;
         patch = e.stdout;
@@ -143,11 +167,11 @@ async function reviewPatch(git, name, staged) {
     return { header, hunks, partial, token, rollbackToken };
 }
 
-async function applyReviewHunk(git, request) {
+export async function applyReviewHunk(git: Git, request: ReviewRequest) {
     const { file, staged, token, index, action } = request;
     if (typeof staged !== 'boolean') throw new Error('Choose a staged or working change.');
     const patch = await reviewPatch(git, file, staged);
-    if (!patch.partial || patch.token !== token || !Number.isInteger(index) || !patch.hunks[index])
+    if (!patch.partial || patch.token !== token || index === undefined || !Number.isInteger(index) || !patch.hunks[index])
         throw new Error('The diff has changed. Review the refreshed preview and try again.');
     const args = ['apply', '--whitespace=nowarn'];
     if (action === 'include' && !staged) args.push('--cached');
@@ -156,5 +180,3 @@ async function applyReviewHunk(git, request) {
     else throw new Error('This action is unavailable for the selected change.');
     await git.run([...args, '-'], { input: patch.header + patch.hunks[index] });
 }
-
-module.exports = { reviewEntry, reviewPatch, applyReviewHunk, setReviewInclusion, workingSnapshot, rollbackReviewFile };

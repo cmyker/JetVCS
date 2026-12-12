@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./fixture');
-const { reviewPatch, rollbackReviewFile, workingSnapshot, applyReviewHunk, setReviewInclusion } = require('../lib/commitReview');
+const { reviewPatch, rollbackReviewFile, workingSnapshot, applyReviewHunk, setReviewInclusion } = require('../dist/lib/commitReview');
 
 function open(t) {
     const f = fixture();

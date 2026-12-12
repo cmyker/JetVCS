@@ -3,11 +3,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { MergeTool } = require('../lib/mergetool');
+const { MergeTool } = require('../dist/lib/mergetool');
 const test = require('node:test');
 const { fixture } = require('./fixture');
-const { merge3 } = require('../lib/diff3');
-const { mergeSession } = require('../media/merge');
+const { merge3 } = require('../dist/lib/diff3');
+const { mergeSession } = require('../dist/media/merge');
 
 const result = session => session.chunks.flatMap(c => c.lines);
 

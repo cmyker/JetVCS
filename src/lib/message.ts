@@ -1,8 +1,6 @@
-'use strict';
+import { posix as path } from 'node:path';
 
-const { posix: path } = require('node:path');
-
-function heuristicMessage(files) {
+export function heuristicMessage(files: readonly { path: string; status: string }[]) {
     if (!files.length)
         return '';
     // Git always uses '/' separators and permits line breaks inside a file name.
@@ -34,10 +32,10 @@ function heuristicMessage(files) {
     return `${type}${scope}: ${verb} ${names.join(', ')}${rest}`;
 }
 /** Recent subjects worth imitating: drops file-list subjects ("update a.ts, b.ts and 2 more files") so the model does not copy them. */
-function styleExamples(subjects) {
+export function styleExamples(subjects: readonly string[]) {
     return subjects.filter(s => s.trim() && !/^\w+(\([^)]*\))?!?: (add|update|remove) [^ ]+\.\w+(, [^ ]+\.\w+)*( and \d+ more files?)?$/i.test(s.trim()));
 }
-const PROMPT = (stat, diff, recent, branch) => `You are a senior engineer writing the commit message for the change below.\n\n` +
+export const PROMPT = (stat: string, diff: string, recent: readonly string[], branch: string) => `You are a senior engineer writing the commit message for the change below.\n\n` +
     `First read the diff with its surrounding code and work out, silently, what the change does for the program or its users and why it was needed: ` +
     `which behaviour was wrong or missing before, what happens now, and how the edits in different files work together toward that one goal.\n\n` +
     `Then write the message:\n` +
@@ -56,10 +54,8 @@ const PROMPT = (stat, diff, recent, branch) => `You are a senior engineer writin
     `Recent commit subjects (style reference only):\n${recent.join('\n') || '(none)'}\n\n` +
     `Diff stat:\n${stat}\n\n` +
     `Diff with surrounding code (may be truncated):\n${diff}`;
-function cleanMessage(s) {
+export function cleanMessage(s: string) {
     const text = s.trim();
     const fenced = /^```[\w-]*[ \t]*\r?\n([\s\S]*)^```$/m.exec(text);
     return fenced && fenced[0] === text ? fenced[1].trim() : text;
 }
-
-module.exports = { heuristicMessage, styleExamples, PROMPT, cleanMessage };

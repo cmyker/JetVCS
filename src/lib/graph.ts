@@ -1,10 +1,26 @@
-"use strict";
-// Pure lane-assignment for a commit graph. No VS Code dependency so it can be unit tested.
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.computeGraph = computeGraph;
+interface Lane {
+    hash: string;
+    color: number;
+}
+
+export interface GraphEdge {
+    x1: number;
+    x2: number;
+    y1: 0 | 0.5;
+    y2: 0.5 | 1;
+    color: number;
+}
+
+export interface GraphRow {
+    col: number;
+    color: number;
+    width: number;
+    edges: GraphEdge[];
+}
+
 /** Rows must be in topological order (children before parents). y is 0 (top), 0.5 (node), 1 (bottom). */
-function computeGraph(commits) {
-    const lanes = [];
+export function computeGraph(commits: readonly { hash: string; parents: readonly string[] }[]): GraphRow[] {
+    const lanes: (Lane | null)[] = [];
     let nextColor = 0;
     const rows = [];
     const free = () => {
@@ -13,20 +29,20 @@ function computeGraph(commits) {
     };
     for (const c of commits) {
         const before = lanes.slice();
-        const matching = [];
+        const matching: number[] = [];
         before.forEach((l, i) => { if (l && l.hash === c.hash)
             matching.push(i); });
-        let col;
-        let color;
+        let col: number;
+        let color: number;
         if (matching.length) {
             col = matching[0];
-            color = before[col].color;
+            color = before[col]!.color;
         }
         else {
             col = free();
             color = nextColor++;
         }
-        const edges = [];
+        const edges: GraphEdge[] = [];
         before.forEach((l, i) => {
             if (!l)
                 return;
@@ -50,7 +66,7 @@ function computeGraph(commits) {
                 edges.push({ x1: col, y1: 0.5, x2: col, y2: 1, color });
             }
             else if (existing !== -1) {
-                edges.push({ x1: col, y1: 0.5, x2: existing, y2: 1, color: lanes[existing].color });
+                edges.push({ x1: col, y1: 0.5, x2: existing, y2: 1, color: lanes[existing]!.color });
             }
             else if (idx === 0) {
                 while (lanes.length <= col)

@@ -2,6 +2,7 @@
 
 ## 0.9.0
 
+- Migrate the extension host and webviews to strict TypeScript and add a VS Code launch configuration for debugging.
 - Keep Git commands tied to the selected workspace repository. Recheck files and the active branch before acting on a delayed confirmation.
 - Preserve partial staging, literal filenames, file modes and renamed paths. Refuse stale rollback, discard and conflict resolutions when files or unsaved editors have changed.
 - Preserve binary diffs and line endings, ask which version to use for line-ending-only conflicts and bound the read-only revision cache.

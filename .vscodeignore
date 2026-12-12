@@ -29,3 +29,6 @@ package-lock.json
 *.vsix
 .eslintcache
 .gitattributes
+src/**
+tsconfig.json
+dist/**/*.map

@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('./vscode');
-const { JetVCSProvider } = require('../lib/provider');
+const { JetVCSProvider } = require('../dist/lib/provider');
 const { fixture } = require('./fixture');
-const { reviewPatch } = require('../lib/commitReview');
+const { reviewPatch } = require('../dist/lib/commitReview');
 
 function workspace(t) {
     const f = fixture();

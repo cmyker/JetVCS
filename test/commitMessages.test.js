@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./fixture');
-const { commitMessages } = require('../lib/commitMessages');
+const { commitMessages } = require('../dist/lib/commitMessages');
 
 test('reads only selected messages in one Git call, preserving order and multiline bodies', async t => {
     const f = fixture();

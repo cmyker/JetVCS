@@ -1,28 +1,46 @@
-'use strict';
+import * as vscode from 'vscode';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { assertSaved as assertEditorsSaved } from './editorSafety';
+import { Git, type Branch, type Commit, type FileChange, type MergeOptions, type RebaseEntry, type Status } from './git';
+import { MergeTool } from './mergetool';
+import { computeGraph } from './graph';
+import { diffLines, mapRange, splitText } from './diff3';
+import { cleanMessage, heuristicMessage, PROMPT, styleExamples } from './message';
+import { shareOnGitHub } from './github';
+import { updateSelected } from './updateSelected';
+import { updateBranch } from './updateBranch';
+import { reviewEntry, reviewPatch, applyReviewHunk, setReviewInclusion, workingSnapshot, rollbackReviewFile } from './commitReview';
+import { commitRangeFiles } from './commitRange';
+import { commitMessages } from './commitMessages';
+import type { BranchTarget, LogFilter, ModalResults, Resolution, WebviewMessage } from './providerTypes';
 
-exports.revUri = revUri;
-exports.generateCommitMessage = generateCommitMessage;
-const vscode = require('vscode');
-const fs = require('node:fs');
-const path = require('node:path');
-const assertSaved = require('./editorSafety').assertSaved.bind(null, vscode);
-const git_1 = require("./git");
-const mergetool_1 = require("./mergetool");
-const graph_1 = require("./graph");
-const diff3_1 = require("./diff3");
-const message_1 = require("./message");
-const github_1 = require("./github");
+type ComparisonSession = { id: string; root: string } & (
+    { files?: undefined } | { files: FileChange[]; leftHash: string; leftLabel: string; tip: Branch }
+);
+type SyncButton = 'pull' | 'push';
+interface PendingDialog {
+    view: vscode.WebviewView;
+    resolve(value?: ModalResults[keyof ModalResults] | null): void;
+    send(): Promise<void>;
+}
+
+interface GitExtension {
+    enabled: boolean;
+    getAPI(version: 1): { repositories: { rootUri: vscode.Uri; status(): Promise<void> }[] };
+}
+
+function sendToView(view: vscode.WebviewView, message: HostMessage): Thenable<boolean> {
+    return view.webview.postMessage(message);
+}
+
 const PAGE = 400;
-const isStaged = (s) => s.index !== '.' && s.index !== ' ' && s.index !== '?' && !s.conflicted;
-const isChanged = (s) => s.work !== '.' && s.work !== ' ';
-const { updateSelected } = require('./updateSelected');
-const { updateBranch } = require('./updateBranch');
-const { reviewEntry, reviewPatch, applyReviewHunk, setReviewInclusion, workingSnapshot, rollbackReviewFile } = require('./commitReview');
-const { commitRangeFiles } = require('./commitRange');
-const { commitMessages } = require('./commitMessages');
+const assertSaved = assertEditorsSaved.bind(null, vscode);
+const isStaged = (s: Status) => s.index !== '.' && s.index !== ' ' && s.index !== '?' && !s.conflicted;
+const isChanged = (s: Status) => s.work !== '.' && s.work !== ' ';
 
 // Read pre-rename user settings until they are explicitly set under JetVCS.
-function setting(key, fallback) {
+function setting<T>(key: string, fallback: T): T {
     const current = vscode.workspace.getConfiguration('cmykerJetVCS');
     const config = current.inspect(key);
     if ([config?.workspaceFolderValue, config?.workspaceValue, config?.globalValue].some(v => v !== undefined))
@@ -30,13 +48,13 @@ function setting(key, fallback) {
     return vscode.workspace.getConfiguration('cmykerJetGit').get(key, current.get(key, fallback));
 }
 const SCHEME = 'cmyker-jetvcs';
-const isRevision = uri => uri?.scheme === SCHEME || uri?.scheme === 'cmyker-jetgit';
-function revUri(root, ref, file) {
+const isRevision = (uri?: vscode.Uri): uri is vscode.Uri => uri?.scheme === SCHEME || uri?.scheme === 'cmyker-jetgit';
+export function revUri(root: string, ref: string, file: string) {
     // ref '' = index, 'EMPTY' = empty document
     return vscode.Uri.from({ scheme: SCHEME, path: '/' + file, query: JSON.stringify({ root, ref }) });
 }
 // A path alone would reuse an open editor's stale index after staging or committing.
-function blobUri(root, blob, file) {
+function blobUri(root: string, blob: string | undefined, file: string) {
     if (!blob || /^0+$/.test(blob)) return revUri(root, 'EMPTY', file);
     return vscode.Uri.from({ scheme: SCHEME, path: '/' + file, query: JSON.stringify({ root, blob }) });
 }
@@ -44,19 +62,17 @@ function blobUri(root, blob, file) {
  * Read-only file system for `cmyker-jetvcs:` revision URIs. Serving bytes (not text) lets VS Code open any file type
  * from history in its proper viewer: images, PDFs, media — and image diffs side by side.
  */
-class RevFileSystem {
-    cache = new Map();
-    emitter = new vscode.EventEmitter();
+export class RevFileSystem implements vscode.FileSystemProvider {
+    cache = new Map<string, Uint8Array>();
+    emitter = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
     onDidChangeFile = this.emitter.event;
     cachedBytes = 0;
-    constructor(byteLimit = 32 * 1024 * 1024) {
-        this.byteLimit = byteLimit;
-    }
-    async bytes(uri) {
+    constructor(private readonly byteLimit = 32 * 1024 * 1024) {}
+    async bytes(uri: vscode.Uri) {
         const key = uri.toString();
         const hit = this.cache.get(key);
         if (hit) return hit;
-        let request;
+        let request: { root?: unknown; ref?: unknown; blob?: unknown } | null;
         try {
             request = JSON.parse(uri.query);
         } catch {
@@ -73,26 +89,28 @@ class RevFileSystem {
             throw vscode.FileSystemError.FileNotFound(uri);
         }
         if (ref === 'EMPTY') return new Uint8Array(0);
-        const git = new git_1.Git(root);
-        const data = blob ? await git.runBuffer(['cat-file', 'blob', blob]) : await git.showBytes(ref, file);
+        const git = new Git(root);
+        const data = typeof blob === 'string'
+            ? await git.runBuffer(['cat-file', 'blob', blob])
+            : await git.showBytes(ref as string, file);
 
         // HEAD, named branches and the index can change while a diff is open.
         // Concurrent stat/read requests for the same object must count its size only once.
-        if ((blob || objectId.test(ref)) && data.byteLength <= this.byteLimit && !this.cache.has(key)) {
+        if ((blob || (typeof ref === 'string' && objectId.test(ref))) && data.byteLength <= this.byteLimit && !this.cache.has(key)) {
             this.cache.set(key, data);
             this.cachedBytes += data.byteLength;
             while (this.cache.size > 200 || this.cachedBytes > this.byteLimit) {
-                const oldest = this.cache.keys().next().value;
-                this.cachedBytes -= this.cache.get(oldest).byteLength;
+                const [oldest, bytes] = this.cache.entries().next().value!;
+                this.cachedBytes -= bytes.byteLength;
                 this.cache.delete(oldest);
             }
         }
         return data;
     }
-    async stat(uri) {
+    async stat(uri: vscode.Uri) {
         return { type: vscode.FileType.File, ctime: 0, mtime: 0, size: (await this.bytes(uri)).byteLength, permissions: vscode.FilePermission.Readonly };
     }
-    readFile(uri) { return this.bytes(uri); }
+    readFile(uri: vscode.Uri) { return this.bytes(uri); }
     watch() { return new vscode.Disposable(() => { }); }
     readDirectory() { return []; }
     createDirectory() { throw vscode.FileSystemError.NoPermissions(); }
@@ -100,9 +118,8 @@ class RevFileSystem {
     delete() { throw vscode.FileSystemError.NoPermissions(); }
     rename() { throw vscode.FileSystemError.NoPermissions(); }
 }
-exports.RevFileSystem = RevFileSystem;
 /** True when the file looks binary (a NUL byte in its first 8 KB), like git's own check. */
-function isBinaryFile(file) {
+function isBinaryFile(file: string) {
     try {
         const fd = fs.openSync(file, 'r');
         try {
@@ -118,41 +135,41 @@ function isBinaryFile(file) {
         return false;
     }
 }
-class JetVCSProvider {
-    ctx;
-    static viewType = 'cmykerJetVCS.log';
-    views = new Set();
-    active;
-    commitView;
-    pendingMerge;
-    pendingConflictRoot;
-    logView;
-    roots = [];
+export class JetVCSProvider implements vscode.WebviewViewProvider {
+    static readonly viewType = 'cmykerJetVCS.log';
+    views = new Set<vscode.WebviewView>();
+    active?: vscode.WebviewView;
+    commitView?: vscode.WebviewView;
+    pendingMerge?: { root: string; message: string };
+    pendingConflictRoot?: string;
+    logView?: vscode.WebviewView;
+    roots: string[] = [];
     repoIdx = 0;
     limit = PAGE;
-    filter = { branch: null, search: '', author: '' };
+    filter: LogFilter = { branch: null, search: '', author: '' };
     pendingFocus = '';
-    pending = new Map();
-    starting = new WeakSet();
+    pending = new Map<number, PendingDialog>();
+    starting = new WeakSet<vscode.WebviewView>();
     modalId = 0;
-    fileComparisons = new WeakMap();
+    fileComparisons = new WeakMap<vscode.WebviewView, ComparisonSession>();
     busy = false;
-    activeSyncs = [];
-    refreshTimer;
-    refreshing;
+    activeSyncs: { button: SyncButton; label: string }[] = [];
+    refreshTimer?: NodeJS.Timeout;
+    refreshing?: Promise<void>;
     refreshAgain = false;
-    authorsCache = new Map();
-    badge;
-    constructor(ctx) {
-        this.ctx = ctx;
-    }
+    authorsCache = new Map<string, { at: number; list: string[] }>();
+    badge?: vscode.ViewBadge;
+    constructor(readonly ctx: vscode.ExtensionContext) {}
     get git() {
-        return this.roots[this.repoIdx] ? new git_1.Git(this.roots[this.repoIdx]) : undefined;
+        return this.roots[this.repoIdx] ? new Git(this.roots[this.repoIdx]) : undefined;
+    }
+    get scriptDir() {
+        return vscode.Uri.joinPath(this.ctx.extensionUri, 'dist', 'media');
     }
     get iconDir() {
         return vscode.Uri.joinPath(this.ctx.extensionUri, 'node_modules', '@vscode', 'codicons', 'dist');
     }
-    resolveWebviewView(view) {
+    resolveWebviewView(view: vscode.WebviewView) {
         this.views.add(view);
         this.starting.add(view);
         this.active = view;
@@ -165,16 +182,16 @@ class JetVCSProvider {
             if (this.commitView === view) this.commitView = undefined;
             if (this.logView === view) this.logView = undefined;
         });
-        view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, 'media'), this.iconDir] };
+        view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, 'media'), this.scriptDir, this.iconDir] };
         view.webview.html = this.html(view.webview, view.viewType === 'cmykerJetVCS.commit' ? 'commit' : view.viewType === 'cmykerJetVCS.side' ? 'side' : 'panel');
-        view.webview.onDidReceiveMessage(async m => {
+        view.webview.onDidReceiveMessage(async (m: WebviewMessage) => {
             this.active = view;
             try {
                 await this.onMessage(m, view);
             } catch (e) {
-                const message = String(e?.message || e);
+                const message = errorMessage(e);
                 if (m.type === 'branchFilesDiff')
-                    return view.webview.postMessage({ type: 'branchFiles', id: m.id, error: message });
+                    return sendToView(view, { type: 'branchFiles', id: m.id, error: message });
                 vscode.window.showErrorMessage(message);
             }
         });
@@ -185,22 +202,23 @@ class JetVCSProvider {
             }
         });
     }
-    html(w, mode) {
+    html(w: vscode.Webview, mode: 'commit' | 'side' | 'panel') {
         const nonce = [...Array(24)].map(() => Math.random().toString(36)[2]).join('');
-        const u = (f) => w.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, 'media', f));
+        const style = (file: string) => w.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, 'media', file));
+        const script = (file: string) => w.asWebviewUri(vscode.Uri.joinPath(this.scriptDir, file));
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${w.cspSource}; style-src ${w.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${w.asWebviewUri(vscode.Uri.joinPath(this.iconDir, 'codicon.css'))}">
-<link rel="stylesheet" href="${u('main.css')}">
-<link rel="stylesheet" href="${u('logFilters.css')}">
-${mode === 'commit' ? '<link rel="stylesheet" href="' + u('commitReview.css') + '">' : ''}
+<link rel="stylesheet" href="${style('main.css')}">
+<link rel="stylesheet" href="${style('logFilters.css')}">
+${mode === 'commit' ? '<link rel="stylesheet" href="' + style('commitReview.css') + '">' : ''}
 </head><body><div id="app" data-mode="${mode}"></div>
-<script nonce="${nonce}" src="${u('logFilters.js')}"></script>
-${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></script>` : ''}
-<script nonce="${nonce}" src="${u('main.js')}"></script></body></html>`;
+<script nonce="${nonce}" src="${script('logFilters.js')}"></script>
+${mode === 'commit' ? `<script nonce="${nonce}" src="${script('commitReview.js')}"></script>` : ''}
+<script nonce="${nonce}" src="${script('main.js')}"></script></body></html>`;
     }
-    post(msg) {
+    post(msg: HostMessage) {
         if (msg.type === 'modal') {
             (this.active && this.views.has(this.active) ? this.active : [...this.views][0])?.webview.postMessage(msg);
             return;
@@ -211,9 +229,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
     }
     // ---------- state ----------
     async discoverRepos() {
-        const found = new Set();
+        const found = new Set<string>();
         for (const f of vscode.workspace.workspaceFolders || []) {
-            const r = await git_1.Git.findRoot(f.uri.fsPath);
+            const r = await Git.findRoot(f.uri.fsPath);
             if (r)
                 found.add(r);
         }
@@ -269,7 +287,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     repo: this.repoIdx, current, conflicts, op, labels: conflicts.length ? await git.conflictLabels() : null,
                     status: entries.map(e => ({ ...e, staged: isStaged(e), changed: isChanged(e) })) };
                 this.setBadge(state.status);
-                for (const view of visible) view.webview.postMessage({ type: 'state', state });
+                for (const view of visible) sendToView(view, { type: 'state', state });
                 return;
             }
             const state = await this.buildState(git);
@@ -278,15 +296,15 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             this.post({ type: 'state', state });
             if (this.logView?.visible && this.pendingConflictRoot === git.root && git.root === this.git?.root) {
                 this.pendingConflictRoot = undefined;
-                this.logView.webview.postMessage({ type: 'modal', id: 0, kind: 'conflicts', data: {} });
+                sendToView(this.logView, { type: 'modal', id: 0, kind: 'conflicts', data: {} });
             }
         }
         catch (e) {
-            this.post({ type: 'error', message: e.message });
+            this.post({ type: 'error', message: errorMessage(e) });
         }
     }
     /** Number of files in Changes / Staged Changes on the JetVCS icon (activity bar and panel tab). */
-    setBadge(status) {
+    setBadge(status: Status[]) {
         const n = status.length;
         const staged = status.filter(s => isStaged(s)).length;
         const changed = status.filter(s => isChanged(s) || s.conflicted).length;
@@ -295,7 +313,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             if (v.viewType !== JetVCSProvider.viewType) v.badge = this.badge;
     }
     /** `shortlog --all` walks the whole history: serve it from cache and revalidate in the background. */
-    async authors(git) {
+    async authors(git: Git) {
         const c = this.authorsCache.get(git.root);
         const load = () => git.authors().then(list => { this.authorsCache.set(git.root, { at: Date.now(), list }); return list; });
         if (!c)
@@ -306,7 +324,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         return c.list;
     }
-    async buildState(git) {
+    async buildState(git: Git): Promise<LogState> {
         const f = this.filter;
         let revs;
         if (f.branch === 'HEAD')
@@ -331,7 +349,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         if (comparison) {
             const [base, tip] = comparison.refs.map(ref => branches.find(b => b.full === ref));
             missingBranch = comparison.root !== git.root || !base || !tip;
-            if (!missingBranch) {
+            if (base && tip && !missingBranch) {
                 if (base.hash !== comparison.hashes[0] || tip.hash !== comparison.hashes[1])
                     f.comparison = await git.compareBranches(base, tip);
                 revs = [base.hash + '..' + tip.hash];
@@ -339,13 +357,13 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         if (f.hashes)
             revs = f.hashes.length ? f.hashes : ['--no-walk'];
-        let commits = [], filterError;
+        let commits: Commit[] = [], filterError: string | undefined;
         if (!missingBranch && (!f.hashes || f.hashes.length)) {
             try {
                 commits = await git.log({ limit: this.limit + 1, revs, search, author: f.author, noWalk: !!f.hashes, filters: f });
             } catch (e) {
-                if (e.code !== 'LOG_FILTER') throw e;
-                filterError = e.message;
+                if (errorCode(e) !== 'LOG_FILTER') throw e;
+                filterError = errorMessage(e);
             }
         }
         const hasMore = commits.length > this.limit;
@@ -356,13 +374,13 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             focus = this.pendingFocus;
             this.pendingFocus = '';
         }
-        const graph = filtered ? null : (0, graph_1.computeGraph)(commits);
+        const graph = filtered ? null : computeGraph(commits);
         // reachability from HEAD within the loaded window
         const byHash = new Map(commits.map(c => [c.hash, c]));
-        const reach = new Set();
+        const reach = new Set<string>();
         const stack = cur.hash ? [cur.hash] : [];
         while (stack.length) {
-            const h = stack.pop();
+            const h = stack.pop()!;
             if (reach.has(h))
                 continue;
             reach.add(h);
@@ -404,12 +422,12 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             current: cur, branches, tags, remotes, op, upstream, authors, sync: { ahead, behind, hasUpstream: hasUp, canPush: !!remotes.length && !cur.detached, canShare: !remotes.length },
             conflicts, labels: conflicts.length ? await git.conflictLabels() : null,
             commits: rows, hasMore, filter: f, filterError, focus, filtered, missingBranch,
-            favorites: this.ctx.workspaceState.get('jetvcs.favorites:' + git.root, []),
+            favorites: this.ctx.workspaceState.get<string[]>('jetvcs.favorites:' + git.root, []),
             status: status.map(s => ({ ...s, staged: isStaged(s), changed: isChanged(s) }))
         };
     }
     // ---------- message handling ----------
-    async onMessage(m, view) {
+    async onMessage(m: WebviewMessage, view: vscode.WebviewView) {
         const git = this.git;
         const dedicated = view.viewType === 'cmykerJetVCS.commit';
         // Modal replies must reach the operation holding the guard. All repository
@@ -438,7 +456,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 return this.refresh();
             case 'selectRepo': {
                 const index = m.targetRoot === undefined ? m.index : this.roots.indexOf(m.targetRoot);
-                if (this.busy || !Number.isInteger(index) || !this.roots[index] || (m.root && m.root !== git?.root))
+                if (this.busy || index === undefined || !Number.isInteger(index) || !this.roots[index] || (m.root && m.root !== git?.root))
                     return this.refresh();
                 this.repoIdx = index;
                 this.limit = PAGE;
@@ -463,14 +481,14 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         if (!git || m.root !== git.root) {
             if (dedicated && (m.type === 'reviewAction' || m.type === 'commit'))
-                view.webview.postMessage({ type: 'reviewDone' });
+                sendToView(view, { type: 'reviewDone' });
             return this.refresh();
         }
         switch (m.type) {
             case 'favorite': {
                 if (m.root !== git.root || typeof m.ref !== 'string' || !/^refs\/(heads|remotes)\//.test(m.ref)) return;
                 const key = 'jetvcs.favorites:' + git.root;
-                const favorites = new Set(this.ctx.workspaceState.get(key, []));
+                const favorites = new Set(this.ctx.workspaceState.get<string[]>(key, []));
                 if (m.add) favorites.add(m.ref);
                 else favorites.delete(m.ref);
                 await this.ctx.workspaceState.update(key, [...favorites]);
@@ -479,11 +497,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             case 'revealActiveFile': {
                 // A focused webview can leave activeTextEditor unset. A diff tab still
                 // identifies its working copy, even when focus was on the original.
-                const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+                const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input as { modified?: vscode.Uri; uri?: vscode.Uri } | undefined;
                 const uri = input?.modified || vscode.window.activeTextEditor?.document.uri || input?.uri;
                 let file;
                 if (uri?.scheme === 'file') {
-                    const inside = p => p !== '..' && !p.startsWith('..' + path.sep) && !path.isAbsolute(p);
+                    const inside = (p: string) => p !== '..' && !p.startsWith('..' + path.sep) && !path.isAbsolute(p);
                     let relative = path.relative(git.root, uri.fsPath);
                     if (!inside(relative)) {
                         const parent = await fs.promises.realpath(path.dirname(uri.fsPath)).catch(() => undefined);
@@ -494,7 +512,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     file = uri.path.slice(1);
                 }
                 if (!file) return vscode.window.showInformationMessage('Open a file from the selected repository first.');
-                return view.webview.postMessage({ type: 'revealFile', root: git.root, file });
+                return sendToView(view, { type: 'revealFile', root: git.root, file });
             }
             case 'stash': {
                 if (!dedicated || m.root !== git.root || this.busy) return;
@@ -505,7 +523,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 if (!command) return;
                 // Let VS Code own the prompts and multi-file editor. Never fall back
                 // to a different repository when the built-in Git provider is off.
-                const ext = vscode.extensions.getExtension('vscode.git');
+                const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');
                 const api = await ext?.activate();
                 if (!api?.enabled) return vscode.window.showWarningMessage('Enable the built-in Git extension to use stash actions.');
                 // Git resolves workspace symlinks (e.g. /var → /private/var on macOS).
@@ -532,7 +550,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     title: 'Recent Commit Messages', placeHolder: 'Choose a message to use for this commit', matchOnDetail: true
                 });
                 if (picked && this.git?.root === git.root)
-                    return view.webview.postMessage({ type: 'setMessage', force: true, message: picked.message });
+                    return sendToView(view, { type: 'setMessage', force: true, message: picked.message });
                 return;
             }
             case 'reviewPreview': {
@@ -540,9 +558,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 try {
                     preview = await reviewPatch(git, m.file, m.staged);
                 } catch (e) {
-                    preview = { notice: e.message };
+                    preview = { notice: errorMessage(e) };
                 }
-                return view.webview.postMessage({ type: 'reviewPreview', id: m.id, preview });
+                return sendToView(view, { type: 'reviewPreview', id: m.id, preview });
             }
             case 'reviewAction': return this.guard(git, 'Commit review', async () => {
                 if (m.action === 'rollback') {
@@ -553,11 +571,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 if (m.index !== undefined) return applyReviewHunk(git, m);
                 if (m.action === 'inclusion') return setReviewInclusion(git, m.entries, m.include);
                 if (m.action === 'rollback') return rollbackReviewFile(git, m);
-            }).finally(() => view.webview.postMessage({ type: 'reviewDone' }));
+            }).finally(() => sendToView(view, { type: 'reviewDone' }));
             case 'select': {
                 if (m.root !== git.root || !m.hashes.length) return;
                 // Reply to the requesting view only. Log and sidebar have independent selections.
-                const respond = details => view.webview.postMessage({ type: 'details', id: m.id, root: git.root, details });
+                const respond = (details: Extract<HostMessage, { type: 'details' }>['details']) => sendToView(view, { type: 'details', id: m.id, root: git.root, details });
                 try {
                     if (m.hashes.length > 1) {
                         const [messages, files] = await Promise.all([
@@ -570,7 +588,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     const withExists = files.map(f => ({ ...f, exists: fs.existsSync(path.join(git.root, f.path)) }));
                     return respond({ hash, ...info, files: withExists });
                 } catch (e) {
-                    return respond({ error: e.message });
+                    return respond({ error: errorMessage(e) });
                 }
             }
             case 'openCommitFile':
@@ -581,7 +599,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             case 'openBranchDiffFile': {
                 const session = this.fileComparisons.get(view);
                 if (!session || session.id !== m.id || session.root !== git.root || !Number.isInteger(m.index)) return;
-                const file = session.files?.[m.index];
+                if (!session.files) return;
+                const file = session.files[m.index];
                 if (!file) return;
                 const { leftHash, leftLabel, tip } = session;
                 const left = revUri(git.root, file.status === 'A' ? 'EMPTY' : leftHash, file.oldPath || file.path);
@@ -596,19 +615,19 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     throw new Error('Select two branches in the same repository.');
                 const branches = await git.branches();
                 const pair = m.refs.map(ref => branches.find(b => b.full === ref));
-                if (pair.some(b => !b))
+                const [base, tip] = pair;
+                if (!base || !tip)
                     throw new Error('A selected branch no longer exists. Refresh the branch list.');
                 if (this.git?.root !== git.root) return;
                 if (filesRequested) {
-                    const [base, tip] = pair;
                     const { leftHash, files } = await git.branchFileComparison(base.hash, tip.hash, m.mode);
                     const session = this.fileComparisons.get(view);
                     if (session?.id !== m.id || this.git?.root !== git.root) return;
                     const leftLabel = m.mode === 'changes' ? `common ancestor ${leftHash.slice(0, 8)}` : base.name;
                     Object.assign(session, { leftHash, leftLabel, tip, files });
-                    return view.webview.postMessage({ type: 'branchFiles', id: m.id, files });
+                    return sendToView(view, { type: 'branchFiles', id: m.id, files });
                 }
-                const comparison = await git.compareBranches(pair[0], pair[1], !m.keepDirection);
+                const comparison = await git.compareBranches(base, tip, !m.keepDirection);
                 if (this.git?.root !== git.root) return;
                 this.filter = { branch: null, search: '', author: '', comparison };
                 this.limit = PAGE;
@@ -640,10 +659,10 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     return this.guard(git, 'JetVCS: Update', async () => {
                         try {
                             const label = `Updating ${m.branch.name}…`;
-                            const result = await this.syncing('pull', () => updateBranch(git, m.full), label);
+                            const result = await this.syncing('pull', () => updateBranch(git, m.full ?? ''), label);
                             vscode.window.showInformationMessage(result);
                         } catch (error) {
-                            vscode.window.showErrorMessage('Branch update failed: ' + error.message);
+                            vscode.window.showErrorMessage('Branch update failed: ' + errorMessage(error));
                         }
                     });
                 }
@@ -678,17 +697,17 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                         return this.commit(git, m.message, !!m.amend, !!m.push, dedicated);
                     });
                 } finally {
-                    if (dedicated) view.webview.postMessage({ type: 'reviewDone' });
+                    if (dedicated) sendToView(view, { type: 'reviewDone' });
                 }
             }
             case 'generate': return this.generate(git);
             case 'amendMessage': {
                 const c = await git.tryRun(['log', '-1', '--format=%B']);
-                return view.webview.postMessage({ type: 'setMessage', message: (c || '').trim(), force: true, amend: true, root: git.root });
+                return sendToView(view, { type: 'setMessage', message: (c || '').trim(), force: true, amend: true, root: git.root });
             }
         }
     }
-    async guard(git, title, fn) {
+    async guard(git: Git, title: string, fn: () => Thenable<unknown>) {
         if (this.busy) return;
         this.busy = true;
         try {
@@ -703,10 +722,10 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
     }
     /** Shows a failed git operation; when it left conflicts behind, opens the Conflicts dialog like JetBrains does. */
-    async reportError(git, e) {
-        if (e?.cancelled)
+    async reportError(git: Git, e: unknown) {
+        if (e && typeof e === 'object' && 'cancelled' in e && e.cancelled)
             return;
-        if (e?.code === 'DIRTY_EDITOR') return vscode.window.showErrorMessage(e.message);
+        if (errorCode(e) === 'DIRTY_EDITOR') return vscode.window.showErrorMessage(errorMessage(e));
         const conflicts = await git.conflicts().catch(() => []);
         if (conflicts.length) {
             this.post({ type: 'modal', id: 0, kind: 'conflicts', data: {} });
@@ -714,12 +733,12 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         const op = await git.opState().catch(() => null);
         if (op)
-            vscode.window.showWarningMessage(`${op} stopped: ${firstLine(e.message)}. Continue or Abort in JetVCS.`);
+            vscode.window.showWarningMessage(`${op} stopped: ${firstLine(errorMessage(e))}. Continue or Abort in JetVCS.`);
         else
-            vscode.window.showErrorMessage(e.message || String(e));
+            vscode.window.showErrorMessage(errorMessage(e));
     }
     // ---------- merge / conflicts ----------
-    async mergeDialog(git, branch) {
+    async mergeDialog(git: Git, branch?: string) {
         const cur = await git.currentBranch();
         const names = (await git.branches()).filter(b => !b.current).map(b => b.name);
         const res = await this.askModal('merge', { current: cur.name, branch, names });
@@ -729,7 +748,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             throw new Error('The target or source branch changed. Open Merge again.');
         await this.doMerge(git, res.branch, res);
     }
-    async doMerge(git, ref, o) {
+    async doMerge(git: Git, ref: string, o: MergeOptions) {
         await git.merge(ref, o);
         if (o.mode === 'squash' || o.noCommit) {
             const g = await git.gitDir();
@@ -746,9 +765,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         const { root, message } = this.pendingMerge;
         this.pendingMerge = undefined;
         if (root === this.git?.root)
-            this.commitView.webview.postMessage({ type: 'setMessage', message });
+            sendToView(this.commitView, { type: 'setMessage', message });
     }
-    async showConflicts(root) {
+    async showConflicts(root: string) {
         if (this.git?.root !== root) {
             this.repoIdx = this.roots.indexOf(root);
             this.limit = PAGE;
@@ -759,12 +778,12 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         await vscode.commands.executeCommand('cmykerJetVCS.log.focus');
         await this.refresh();
     }
-    async resolve(git, action, paths) {
+    async resolve(git: Git, action: Resolution, paths: string[]) {
         if (!Array.isArray(paths) || !paths.length || !['merge', 'ours', 'theirs', 'markResolved'].includes(action)) return;
         if (action === 'merge') {
             const done = () => this.afterResolve(git);
             for (const f of await git.conflicts())
-                if (paths.includes(f.path)) await mergetool_1.MergeTool.show(this.ctx, git, f, done);
+                if (paths.includes(f.path)) await MergeTool.show(this.ctx, git, f, done, vscode);
             return;
         }
         await this.guard(git, 'Resolve conflicts', async () => {
@@ -777,7 +796,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             await this.afterResolve(git, true);
         });
     }
-    async afterResolve(git, refreshed = false) {
+    async afterResolve(git: Git, refreshed = false) {
         if (!refreshed)
             await this.refresh();
         if ((await git.conflicts()).length)
@@ -786,8 +805,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         if (git.root === this.git?.root && await git.opState())
             this.post({ type: 'modal', id: 0, kind: 'conflicts', data: {} });
     }
-    cancel() { throw Object.assign(new Error('cancelled'), { cancelled: true }); }
-    async askModal(kind, data) {
+    cancel(): never { throw Object.assign(new Error('cancelled'), { cancelled: true }); }
+    async askModal<K extends keyof ModalResults>(kind: K, data: Extract<HostDialog, { kind: K }>['data']): Promise<ModalResults[K] | undefined> {
         const visible = () => this.active?.visible && this.views.has(this.active)
             ? this.active : [...this.views].find(view => view.visible);
         if (!visible()) await vscode.commands.executeCommand('cmykerJetVCS.log.focus');
@@ -797,11 +816,11 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             const id = ++this.modalId;
             // Do not time out a user reading a dialog. Bound only the initial delivery.
             const timeout = setTimeout(() => finish(undefined, new Error('The JetVCS view did not respond.')), 15000);
-            const finish = (value, error) => {
+            const finish = (value?: ModalResults[keyof ModalResults] | null, error?: unknown) => {
                 clearTimeout(timeout);
                 this.pending.delete(id);
                 if (error) reject(error);
-                else resolve(value ?? undefined);
+                else resolve((value ?? undefined) as ModalResults[K] | undefined);
             };
             const send = async () => {
                 try {
@@ -816,22 +835,22 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             if (!this.starting.has(view)) send();
         });
     }
-    async confirm(msg, ok) {
+    async confirm(msg: string, ok: string) {
         const r = await vscode.window.showWarningMessage(msg, { modal: true }, ok);
         if (r !== ok)
             this.cancel();
     }
     /** Opens a file in its default editor: text editor, or image / PDF / media preview for binaries. */
-    async open(file) {
+    async open(file: string) {
         try {
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
         }
         catch (e) {
-            vscode.window.showErrorMessage(e.message);
+            vscode.window.showErrorMessage(errorMessage(e));
         }
     }
     // ---------- files / diffs ----------
-    async openCommitFile(git, hash, f, parent) {
+    async openCommitFile(git: Git, hash: string, f: FileChange, parent?: string) {
         const left = parent === 'EMPTY' || f.status === 'A' ? 'EMPTY' : (parent || hash + '^');
         const right = f.status === 'D' ? 'EMPTY' : hash;
         let leftRef = left;
@@ -845,7 +864,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             revUri(git.root, right, f.path), path.basename(f.path) + ' (' + label + ')');
     }
     /** Opens the current file at the lines `hash` changed, following them through later edits. */
-    async openSource(git, hash, f) {
+    async openSource(git: Git, hash: string, f: FileChange) {
         const uri = vscode.Uri.file(path.join(git.root, f.path));
         if (!fs.existsSync(uri.fsPath)) {
             vscode.window.showWarningMessage(`${f.path} does not exist in the current branch.`);
@@ -859,8 +878,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         if (ch) {
             // 0-based [a, b) in the commit's version; a pure deletion points at the line after it
             const a = Math.max(0, ch.count ? ch.start - 1 : ch.start), b = a + Math.max(1, ch.count);
-            const then = (0, diff3_1.splitText)(await git.show(hash, f.path)).lines, now = (0, diff3_1.splitText)(doc.getText()).lines;
-            const r = (0, diff3_1.mapRange)((0, diff3_1.diffLines)(then, now), a, b, 'A');
+            const then = splitText(await git.show(hash, f.path)).lines, now = splitText(doc.getText()).lines;
+            const r = mapRange(diffLines(then, now), a, b, 'A');
             const last = Math.max(r.a, Math.min(r.b, now.length) - 1);
             range = new vscode.Range(Math.min(r.a, Math.max(0, now.length - 1)), 0, last, doc.lineAt(Math.min(last, doc.lineCount - 1)).text.length);
         }
@@ -868,9 +887,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         ed.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
     /** Context key for the editor-title "Open File" button: the revision's file exists in the working tree. */
-    updateRevContext(ed) {
+    updateRevContext(ed?: vscode.TextEditor) {
         let ok = false;
-        if (isRevision(ed?.document.uri)) {
+        if (ed && isRevision(ed.document.uri)) {
             try {
                 ok = fs.existsSync(path.join(JSON.parse(ed.document.uri.query).root, ed.document.uri.path.slice(1)));
             }
@@ -881,9 +900,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         vscode.commands.executeCommand('setContext', 'cmykerJetVCS.revFileExists', ok);
     }
     /** From a revision/diff editor, opens the working file at the line being viewed (mapped through later edits). */
-    async openRevFile(arg) {
+    async openRevFile(arg?: vscode.Uri) {
         const ed = vscode.window.activeTextEditor;
-        const uri = isRevision(ed?.document.uri) ? ed.document.uri : arg;
+        const uri = ed && isRevision(ed.document.uri) ? ed.document.uri : arg;
         if (!isRevision(uri))
             return;
         const { root } = JSON.parse(uri.query);
@@ -902,7 +921,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             const top = ed.visibleRanges[0]?.start.line ?? 0;
             atTop = cur === 0 || cur < top;
             const from = atTop ? top : cur;
-            const r = (0, diff3_1.mapRange)((0, diff3_1.diffLines)((0, diff3_1.splitText)(ed.document.getText()).lines, (0, diff3_1.splitText)(doc.getText()).lines), from, from + 1, 'A');
+            const r = mapRange(diffLines(splitText(ed.document.getText()).lines, splitText(doc.getText()).lines), from, from + 1, 'A');
             line = Math.min(r.a, Math.max(0, doc.lineCount - 1));
         }
         const pos = new vscode.Position(line, 0);
@@ -911,7 +930,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
     }
     // ---------- history for selection / file (editor context menu) ----------
     /** Filters the log to `hashes` and focuses the first one. */
-    async showHistory(root, hashes, label) {
+    async showHistory(root: string, hashes: string[], label: string) {
         await this.discoverRepos();
         let idx = this.roots.indexOf(root);
         if (idx < 0) {
@@ -929,19 +948,19 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         if (!hashes.length)
             vscode.window.showInformationMessage(`No commits found for ${label}.`);
     }
-    async historyForEditor(kind) {
+    async historyForEditor(kind: 'file' | 'selection') {
         const ed = vscode.window.activeTextEditor;
         if (!ed || ed.document.uri.scheme !== 'file') {
             vscode.window.showWarningMessage('Open a file from the repository first.');
             return;
         }
         const file = ed.document.uri.fsPath;
-        const root = await git_1.Git.findRoot(path.dirname(file));
+        const root = await Git.findRoot(path.dirname(file));
         if (!root) {
             vscode.window.showWarningMessage('This file is not inside a Git repository.');
             return;
         }
-        const git = new git_1.Git(root);
+        const git = new Git(root);
         const rel = path.relative(root, file).split(path.sep).join('/');
         try {
             if (kind === 'file')
@@ -952,8 +971,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 return;
             }
             // git log -L reads the committed file: map the selection from the (possibly edited) buffer to HEAD's version
-            const head = (0, diff3_1.splitText)(await git.show('HEAD', rel)).lines, now = (0, diff3_1.splitText)(ed.document.getText()).lines;
-            const r = (0, diff3_1.mapRange)((0, diff3_1.diffLines)(head, now), s - 1, e, 'B');
+            const head = splitText(await git.show('HEAD', rel)).lines, now = splitText(ed.document.getText()).lines;
+            const r = mapRange(diffLines(head, now), s - 1, e, 'B');
             if (r.b <= r.a || !head.length) {
                 vscode.window.showInformationMessage('The selected lines are not committed yet.');
                 return;
@@ -961,7 +980,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             await this.showHistory(root, await git.lineHistory(rel, r.a + 1, Math.min(r.b, head.length)), `${path.basename(rel)}:${s}-${e}`);
         }
         catch (err) {
-            vscode.window.showErrorMessage(firstLine(err.message));
+            vscode.window.showErrorMessage(firstLine(errorMessage(err)));
         }
     }
     /** VS Code Local History entries (newest first) in which the selected lines changed. */
@@ -973,7 +992,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         const histDir = path.join(this.ctx.globalStorageUri.fsPath, '..', '..', 'History');
         const target = ed.document.uri.fsPath;
-        let folder = '', entries = [];
+        let folder = '', entries: { timestamp: number; id: string; source?: string }[] = [];
         for (const d of fs.existsSync(histDir) ? fs.readdirSync(histDir) : []) {
             try {
                 const j = JSON.parse(fs.readFileSync(path.join(histDir, d, 'entries.json'), 'utf8'));
@@ -991,14 +1010,14 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         const { s, e } = selLines(ed);
         let a = s - 1, b = e;
-        let newer = { lines: (0, diff3_1.splitText)(ed.document.getText()).lines, uri: ed.document.uri, time: 0, source: 'Current' };
+        let newer = { lines: splitText(ed.document.getText()).lines, uri: ed.document.uri, time: 0, source: 'Current' };
         const items = [];
         for (const en of [...entries].sort((x, y) => y.timestamp - x.timestamp)) {
             const f = path.join(folder, en.id);
             if (!fs.existsSync(f))
                 continue;
-            const older = (0, diff3_1.splitText)(fs.readFileSync(f, 'utf8')).lines;
-            const r = (0, diff3_1.mapRange)((0, diff3_1.diffLines)(older, newer.lines), a, b, 'B');
+            const older = splitText(fs.readFileSync(f, 'utf8')).lines;
+            const r = mapRange(diffLines(older, newer.lines), a, b, 'B');
             if (r.touched)
                 items.push({
                     label: newer.time ? new Date(newer.time).toLocaleString() : 'Current (unsaved buffer)',
@@ -1021,7 +1040,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             return;
         await vscode.commands.executeCommand('vscode.diff', pick.left, pick.right, `${path.basename(target)} (${pick.label})`);
     }
-    async openChange(git, entry, staged, dedicated) {
+    async openChange(git: Git, entry: Status, staged: boolean, dedicated: boolean) {
         if (entry.conflicted) return this.resolve(git, 'merge', [entry.path]);
         if (entry.untracked && !dedicated) return this.open(path.join(git.root, entry.path));
         const e = await reviewEntry(git, entry.path, staged);
@@ -1035,7 +1054,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
     }
     /** Discard only working changes. Recheck the whole group after the confirmation
      * so edits or replacements made while the user was deciding survive intact. */
-    async discard(git, entries) {
+    async discard(git: Git, entries: Status[]) {
         if (!Array.isArray(entries) || !entries.length) return;
         const names = entries.map(e => e.path);
         const snapshot = async () => {
@@ -1043,7 +1062,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             const stamps = [];
             for (const entry of entries) {
                 const actual = current.get(entry.path);
-                if (!actual || Object.keys(actual).some(key => actual[key] !== entry[key]) || actual.oldPath !== entry.oldPath)
+                if (!actual || (Object.keys(actual) as (keyof Status)[]).some(key => actual[key] !== entry[key]) || actual.oldPath !== entry.oldPath)
                     throw new Error('The selected files changed. Check the refreshed list and try again.');
                 stamps.push(await workingSnapshot(git, entry.path));
             }
@@ -1064,7 +1083,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         await git.runPaths(['clean', '-f'], untracked, false);
     }
     // ---------- commit panel ----------
-    async commit(git, message, amend, push, stagedOnly = false) {
+    async commit(git: Git, message: string, amend: boolean, push: boolean, stagedOnly = false) {
         if (!message.trim() && !amend) {
             vscode.window.showWarningMessage('Enter a commit message.');
             this.cancel();
@@ -1129,7 +1148,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             });
         });
     }
-    async generate(git) {
+    async generate(git?: Git) {
         git = git || this.git;
         if (!git)
             return;
@@ -1139,14 +1158,14 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             this.post({ type: 'setMessage', message: msg, force: true });
         }
         catch (e) {
-            vscode.window.showWarningMessage(e.message);
+            vscode.window.showWarningMessage(errorMessage(e));
         }
         finally {
             this.post({ type: 'generating', on: false });
         }
     }
     // ---------- toolbar / push / pull ----------
-    async toolbar(git, action) {
+    async toolbar(git: Git, action: string) {
         switch (action) {
             case 'fetch':
                 await git.run(['fetch', '--all', '--prune']);
@@ -1165,7 +1184,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             }
         }
     }
-    async pull(git, strategy = setting('pullStrategy', 'merge')) {
+    async pull(git: Git, strategy = setting<string>('pullStrategy', 'merge')) {
         const args = ['pull', '--no-edit', '--autostash'];
         args.push(strategy === 'rebase' ? '--rebase' : strategy === 'ff-only' ? '--ff-only' : '--no-rebase');
         await this.syncing('pull', () => git.run(args));
@@ -1173,7 +1192,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
     showSyncProgress() {
         this.post({ type: 'syncing', progress: this.activeSyncs.at(-1) ?? null });
     }
-    async syncing(button, fn, label = button === 'pull' ? 'Pulling…' : 'Pushing…') {
+    async syncing<T>(button: SyncButton, fn: (report: (label: string) => void) => Promise<T>, label = button === 'pull' ? 'Pulling…' : 'Pushing…') {
         const progress = { button, label };
         this.activeSyncs.push(progress);
         this.showSyncProgress();
@@ -1188,7 +1207,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             this.showSyncProgress();
         }
     }
-    async push(git, force, spec) {
+    async push(git: Git, force: boolean, spec?: { remote: string; ref: string; branch: string }) {
         if (spec) {
             await this.syncing('push', () => git.run(['push', spec.remote, `${spec.ref}:refs/heads/${spec.branch}`]));
             return;
@@ -1215,7 +1234,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             // JetBrains-style "Push Rejected": integrate the remote commits, then push again
             const cur = await git.currentBranch();
             const merge = 'Merge', rebase = 'Rebase';
-            const pref = setting('pullStrategy', 'merge');
+            const pref = setting<string>('pullStrategy', 'merge');
             const r = await vscode.window.showWarningMessage(`Push of '${cur.name}' was rejected: the remote has commits you don't have locally.`, { modal: true, detail: 'Update the branch with the remote changes, then push again?' }, ...(pref === 'rebase' ? [rebase, merge] : [merge, rebase]));
             if (!r)
                 this.cancel();
@@ -1230,25 +1249,25 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         const folder = vscode.workspace.workspaceFolders?.[0];
         if (!folder)
             return vscode.window.showErrorMessage('Open a folder to share it on GitHub.');
-        const g = new git_1.Git(folder.uri.fsPath);
+        const g = new Git(folder.uri.fsPath);
         await this.confirm(`'${path.basename(g.root)}' is not a Git repository yet. Create one and share it on GitHub?`, 'Create Repository');
         await g.run(['init']);
         await this.discoverRepos();
-        this.repoIdx = Math.max(0, this.roots.indexOf((await git_1.Git.findRoot(g.root)) || g.root));
+        this.repoIdx = Math.max(0, this.roots.indexOf((await Git.findRoot(g.root)) || g.root));
         return this.guard(g, 'Share on GitHub', () => this.shareFlow(g));
     }
-    async shareFlow(git) {
-        if (!(await (0, github_1.shareOnGitHub)(git, data => this.askModal('share', data), vscode)))
+    async shareFlow(git: Git) {
+        if (!(await shareOnGitHub(git, data => this.askModal('share', data), vscode)))
             this.cancel();
     }
-    async input(prompt, value, validate) {
+    async input(prompt: string, value: string, validate?: vscode.InputBoxOptions['validateInput']) {
         const v = await vscode.window.showInputBox({ prompt, value, validateInput: validate || (x => x.trim() ? undefined : 'Required') });
         if (v === undefined)
             this.cancel();
         return v.trim();
     }
     // ---------- branch / tag actions ----------
-    async branchAction(git, action, b) {
+    async branchAction(git: Git, action: string, b: BranchTarget) {
         const name = b.name;
         switch (action) {
             case 'checkout': {
@@ -1286,7 +1305,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                         await git.run(['branch', '-d', name]);
                     }
                     catch (e) {
-                        await this.confirm(`${firstLine(e.message)}\n\nForce delete '${name}'?`, 'Force Delete');
+                        await this.confirm(`${firstLine(errorMessage(e))}\n\nForce delete '${name}'?`, 'Force Delete');
                         await git.run(['branch', '-D', name]);
                     }
                 }
@@ -1316,7 +1335,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 break;
         }
     }
-    async tagAction(git, action, name) {
+    async tagAction(git: Git, action: string, name: string) {
         if (action === 'checkout')
             await git.run(['checkout', '--detach', name]);
         else if (action === 'delete') {
@@ -1327,7 +1346,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             await git.run(['push', (await git.remotes())[0] || 'origin', name]);
     }
     // ---------- commit actions ----------
-    async rewriteGuard(git, hashes) {
+    async rewriteGuard(git: Git, hashes: string[]) {
         const fp = (await git.run(['rev-list', '--first-parent', 'HEAD'])).split('\n').filter(Boolean);
         const idx = hashes.map(h => fp.indexOf(h));
         if (idx.some(i => i < 0))
@@ -1345,7 +1364,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
         return { order: fp, baseOf: () => base };
     }
-    async commitAction(git, action, hashes) {
+    async commitAction(git: Git, action: string, hashes: string[]) {
         const h = hashes[0];
         const short = h.slice(0, 8);
         switch (action) {
@@ -1452,8 +1471,8 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                     return;
                 }
                 const g = await this.rewriteGuard(git, [h]);
-                const range = await git.rangeFromBase(g.baseOf(0));
-                await git.rebaseTodo(g.baseOf(0), range.map(c => ({ action: 'pick', hash: c.hash, message: c.hash === h ? res.message : undefined })));
+                const range = await git.rangeFromBase(g.baseOf());
+                await git.rebaseTodo(g.baseOf(), range.map(c => ({ action: 'pick', hash: c.hash, message: c.hash === h ? res.message : undefined })));
                 return;
             }
             case 'fixup':
@@ -1471,13 +1490,13 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
                 const kind = action === 'fixup' ? 'fixup' : 'squash';
                 let message;
                 if (kind === 'squash') {
-                    const p = range.find(c => c.hash === parent), c = range.find(c => c.hash === h);
+                    const p = range.find(c => c.hash === parent)!, c = range.find(c => c.hash === h)!;
                     const res = await this.askModal('text', { title: 'Squash Into Parent', ok: 'Squash', value: `${p.body}\n\n${c.body}` });
                     if (!res)
                         return;
                     message = res.message;
                 }
-                const entries = [];
+                const entries: RebaseEntry[] = [];
                 for (const c of range) {
                     if (c.hash === h)
                         continue;
@@ -1490,14 +1509,14 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             }
             case 'squash': {
                 const g = await this.rewriteGuard(git, hashes);
-                const base = g.baseOf(0);
+                const base = g.baseOf();
                 const range = await git.rangeFromBase(base);
                 const sel = new Set(hashes);
                 const members = range.filter(c => sel.has(c.hash));
                 const res = await this.askModal('text', { title: `Squash ${members.length} Commits`, ok: 'Squash', value: members.map(c => c.body).join('\n\n') });
                 if (!res || !res.message.trim())
                     return;
-                const entries = [];
+                const entries: RebaseEntry[] = [];
                 const lead = members[0];
                 for (const c of range) {
                     if (c.hash === lead.hash) {
@@ -1513,7 +1532,7 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             case 'drop': {
                 await this.confirm(`Drop ${hashes.length} commit(s)? Their changes are removed from this branch.`, 'Drop');
                 const g = await this.rewriteGuard(git, hashes);
-                const base = g.baseOf(0);
+                const base = g.baseOf();
                 const range = await git.rangeFromBase(base);
                 const sel = new Set(hashes);
                 await git.rebaseTodo(base, range.map(c => ({ action: sel.has(c.hash) ? 'drop' : 'pick', hash: c.hash })));
@@ -1521,9 +1540,9 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
             }
             case 'rebaseFrom': {
                 const g = await this.rewriteGuard(git, [h]);
-                const base = g.baseOf(0);
+                const base = g.baseOf();
                 const range = await git.rangeFromBase(base);
-                const res = await this.askModal('rebase', { entries: range.map(c => ({ hash: c.hash, subject: c.subject, body: c.body, action: 'pick' })).reverse() });
+                const res = await this.askModal('rebase', { entries: range.map(c => ({ hash: c.hash, subject: c.subject, body: c.body, action: 'pick' as const })).reverse() });
                 if (!res)
                     return;
                 const entries = res.entries.slice().reverse();
@@ -1559,20 +1578,25 @@ ${mode === 'commit' ? `<script nonce="${nonce}" src="${u('commitReview.js')}"></
         }
     }
 }
-exports.JetVCSProvider = JetVCSProvider;
-function selLines(ed) {
+function selLines(ed: vscode.TextEditor) {
     const sel = ed.selection;
     let end = sel.end.line;
     if (sel.end.character === 0 && end > sel.start.line)
         end--; // a selection ending at column 0 doesn't include that line
     return { s: sel.start.line + 1, e: end + 1 };
 }
-function ago(t) {
+function ago(t: number) {
     const m = Math.round((Date.now() - t) / 60000);
     return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 }
-function firstLine(s) { return (s || '').split('\n').find(l => l.trim()) || ''; }
-async function askModel(prompt, onError) {
+function errorMessage(error: unknown): string {
+    return error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error);
+}
+function errorCode(error: unknown) {
+    return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+}
+function firstLine(s: string) { return (s || '').split('\n').find(l => l.trim()) || ''; }
+async function askModel(prompt: string, onError?: (error: string) => void) {
     try {
         const lm = vscode.lm;
         if (!lm) {
@@ -1599,8 +1623,8 @@ async function askModel(prompt, onError) {
                     return text;
             }
             catch (e) {
-                error = firstLine(String(e?.message || e));
-                if (e?.code === 'NoPermissions')
+                error = firstLine(errorMessage(e));
+                if (errorCode(e) === 'NoPermissions')
                     break; // the user declined access; asking another model would prompt again
             }
         }
@@ -1608,13 +1632,13 @@ async function askModel(prompt, onError) {
         return undefined;
     }
     catch (e) {
-        onError?.(firstLine(String(e?.message || e)));
+        onError?.(firstLine(errorMessage(e)));
         return undefined;
     }
 }
 /** Right after VS Code starts, model providers (Copilot etc.) register their models late, one batch at a time:
  *  wait until the list stops growing instead of taking the first, possibly empty or small-models-only, answer. */
-async function chatModels(lm) {
+async function chatModels(lm: typeof vscode.lm) {
     let models = await lm.selectChatModels({});
     if (!lm.onDidChangeChatModels)
         return models;
@@ -1632,8 +1656,8 @@ async function chatModels(lm) {
     return models;
 }
 /** The first listed model is often a small, fast one; understanding a diff needs a stronger one. */
-function rankModels(models) {
-    const score = (m) => {
+function rankModels(models: vscode.LanguageModelChat[]) {
+    const score = (m: vscode.LanguageModelChat) => {
         const id = `${m.family || ''} ${m.id || ''} ${m.name || ''}`.toLowerCase();
         if (/mini|nano|haiku|flash|lite|small/.test(id))
             return 0;
@@ -1643,23 +1667,24 @@ function rankModels(models) {
     };
     return models.map((m, i) => ({ m, s: score(m), i })).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.m);
 }
-async function generateCommitMessage(git) {
+export async function generateCommitMessage(git: Git) {
     // staged changes if any; otherwise everything (what "Commit" would stage and commit)
     const { staged, files } = await git.commitScope();
     if (!files.length)
         throw new Error('No changes to describe.');
     const { stat, diff } = await git.stagedDiff(40000, staged);
-    const recent = (0, message_1.styleExamples)(((await git.tryRun(['log', '-15', '--format=%s'])) || '').split('\n')).slice(0, 8);
+    const recent = styleExamples(((await git.tryRun(['log', '-15', '--format=%s'])) || '').split('\n')).slice(0, 8);
     const branch = ((await git.tryRun(['branch', '--show-current'])) || '').trim();
     let reason = '';
-    const ai = await askModel((0, message_1.PROMPT)(stat, diff, recent, branch), r => { reason = r; });
+    const ai = await askModel(PROMPT(stat, diff, recent, branch), r => { reason = r; });
     if (ai && ai.trim())
-        return (0, message_1.cleanMessage)(ai);
+        return cleanMessage(ai);
     vscode.window.showWarningMessage(`AI commit message unavailable${reason ? `: ${reason}` : ''}. Filled in a basic template instead; please describe the change yourself.`);
-    return (0, message_1.heuristicMessage)(files);
+    return heuristicMessage(files);
 }
 /** Non-fast-forward rejection: the remote branch has commits that are not in the local branch. */
-function isPushRejected(e) {
-    const m = `${e?.stderr || ''}\n${e?.message || ''}`;
+function isPushRejected(e: unknown) {
+    const stderr = e && typeof e === 'object' && 'stderr' in e ? e.stderr : '';
+    const m = `${stderr}\n${errorMessage(e)}`;
     return /\[rejected\]/.test(m) && /(fetch first|non-fast-forward|tip of your current branch is behind)/i.test(m);
 }

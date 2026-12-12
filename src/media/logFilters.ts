@@ -1,10 +1,10 @@
 'use strict';
 
 /* exported createLogFilters */
-function createLogFilters({ h, post }) {
-  let timer, filter = {}, expanded = false;
-  const set = values => post({ type: 'setFilter', filter: values });
-  const button = (icon, label, onclick) => h('button', { type: 'button', class: 'log-option',
+function createLogFilters({ h, post }: ViewHelpers) {
+  let timer: ReturnType<typeof setTimeout> | undefined, filter: Partial<ViewFilter> = {}, expanded = false;
+  const set = (values: Partial<ViewFilter>) => post({ type: 'setFilter', filter: values });
+  const button = (icon: string, label: string, onclick: (event: ViewEvent<MouseEvent, HTMLButtonElement>) => void) => h('button', { type: 'button', class: 'log-option',
     title: label, 'aria-label': label, onclick }, h('span', { class: 'codicon codicon-' + icon, 'aria-hidden': 'true' }));
 
   function searchNow() {
@@ -12,7 +12,7 @@ function createLogFilters({ h, post }) {
     timer = undefined;
     set({ search: input.value, matchCase: matchCase.ariaPressed === 'true', regex: regex.ariaPressed === 'true' });
   }
-  function toggle(event) {
+  function toggle(event: ViewEvent<MouseEvent, HTMLButtonElement>) {
     const target = event.currentTarget;
     target.ariaPressed = String(target.ariaPressed !== 'true');
     searchNow();
@@ -55,7 +55,7 @@ function createLogFilters({ h, post }) {
     button('close', 'Close Filters', () => expand(false)));
   const panel = h('div', { class: 'log-filter-panel' }, fields, error);
 
-  function expand(open) {
+  function expand(open: boolean) {
     expanded = open;
     show.setAttribute('aria-expanded', String(open));
     fields.classList.toggle('hidden', !open);
@@ -79,7 +79,7 @@ function createLogFilters({ h, post }) {
     expand(false);
   }
 
-  function render(next, message) {
+  function render(next: ViewFilter, message?: string) {
     filter = next;
     search.classList.toggle('hidden', !!filter.hashes);
     if (!timer && document.activeElement !== input) input.value = filter.search || '';

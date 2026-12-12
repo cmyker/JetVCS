@@ -1,22 +1,43 @@
-'use strict';
+import * as path from 'node:path';
+import type { Git } from './git';
 
-const path = require('node:path');
+type VSCode = typeof import('vscode');
+interface ShareDefaults {
+    owners: string[];
+    name: string;
+    remotes: string[];
+    remote: string;
+}
+
+export interface ShareOptions {
+    owner: string;
+    remote: string;
+    name: string;
+    isPrivate: boolean;
+    description?: string;
+}
+
+interface RepositoryResponse {
+    clone_url?: unknown;
+    html_url?: unknown;
+}
+
+interface ErrorResponse {
+    errors?: (string | { message?: string; code?: string })[];
+    message?: string;
+}
 
 const API = 'https://api.github.com';
 
-class GitHub {
-    token;
-    login;
-    constructor(token, login) {
-        this.token = token;
-        this.login = login;
-    }
+export class GitHub {
+    constructor(private readonly token: string, readonly login: string) {}
+
     /** Signs in through VS Code's built-in GitHub account provider (asks the user the first time). */
-    static async signIn(vscode = require('vscode')) {
+    static async signIn(vscode: VSCode) {
         const s = await vscode.authentication.getSession('github', ['repo', 'read:org'], { createIfNone: true });
         return new GitHub(s.accessToken, s.account.label);
     }
-    async api(method, url, body) {
+    private async api(method: 'GET' | 'POST', url: string, body?: object): Promise<unknown> {
         const r = await fetch(API + url, {
             method,
             headers: {
@@ -28,13 +49,14 @@ class GitHub {
             },
             body: body === undefined ? undefined : JSON.stringify(body)
         });
-        const data = await r.json().catch(() => ({}));
+        const response: unknown = await r.json().catch(() => ({}));
         if (!r.ok) {
+            const data = response as ErrorResponse | null;
             const errors = Array.isArray(data?.errors) ? data.errors : [];
             const detail = errors.map(e => typeof e === 'string' ? e : e?.message || e?.code).filter(Boolean).join('; ');
             throw new Error(`GitHub: ${data?.message || r.statusText || 'HTTP ' + r.status}${detail ? ` (${detail})` : ''}`);
         }
-        return data;
+        return response;
     }
     /** The account itself plus the organizations it belongs to: the possible owners of a new repository. */
     async owners() {
@@ -47,9 +69,9 @@ class GitHub {
         }
         return [...owners];
     }
-    async createRepo(o) {
+    async createRepo(o: ShareOptions) {
         const body = { name: o.name, description: o.description || undefined, private: o.isPrivate };
-        const r = await this.api('POST', o.owner === this.login ? '/user/repos' : `/orgs/${encodeURIComponent(o.owner)}/repos`, body);
+        const r = await this.api('POST', o.owner === this.login ? '/user/repos' : `/orgs/${encodeURIComponent(o.owner)}/repos`, body) as RepositoryResponse | null;
         const expected = `https://github.com/${o.owner}/${o.name}`.toLowerCase();
         if (typeof r?.clone_url !== 'string' || typeof r.html_url !== 'string' ||
             r.clone_url.toLowerCase() !== expected + '.git' || r.html_url.toLowerCase() !== expected)
@@ -63,7 +85,7 @@ class GitHub {
     }
 }
 /** GitHub repository names: letters, digits, '-', '_', '.'; anything else becomes '-'. */
-function repoName(s) {
+export function repoName(s: string) {
     const name = s.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
     return !name || name === '.' || name === '..' ? 'repository' : name;
 }
@@ -71,7 +93,11 @@ function repoName(s) {
  * JetBrains-style "Share Project on GitHub": create the repository, add it as a remote,
  * make an initial commit when there is none yet, and push the current branch with upstream.
  */
-async function shareOnGitHub(git, ask, vscode = require('vscode')) {
+export async function shareOnGitHub(
+    git: Git,
+    ask: (defaults: ShareDefaults) => Promise<ShareOptions | null | undefined>,
+    vscode: VSCode
+) {
     const gh = await GitHub.signIn(vscode);
     const remotes = await git.remotes();
     const owners = await gh.owners();
@@ -124,13 +150,11 @@ async function shareOnGitHub(git, ask, vscode = require('vscode')) {
     showDone(vscode, repo.htmlUrl, true);
     return true;
 }
-function showDone(vscode, url, pushed) {
+function showDone(vscode: VSCode, url: string, pushed: boolean) {
     const message = pushed ? `Successfully shared project on GitHub: ${url}` : `Created ${url} — nothing pushed yet.`;
-    vscode.window.showInformationMessage(message, 'Open on GitHub')
+    Promise.resolve(vscode.window.showInformationMessage(message, 'Open on GitHub'))
         .then(choice => {
             if (choice === 'Open on GitHub') return vscode.env.openExternal(vscode.Uri.parse(url));
         })
         .catch(error => vscode.window.showErrorMessage(error.message));
 }
-
-module.exports = { GitHub, repoName, shareOnGitHub };

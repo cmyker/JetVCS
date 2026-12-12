@@ -7,7 +7,7 @@ These instructions apply to the entire repository. Read [CONTRIBUTING.md](CONTRI
 1. Inspect `git status --short` and the relevant code and tests. Preserve unrelated work, including any existing staged changes. Limit changes to the task.
 2. Use Node.js 22.13+ on the 22 line or Node.js 24+ and Git. Install the lockfile with `npm ci` in a fresh checkout. Read the hooks before enabling them with `npm run hooks:install`. Never change global Git settings, grant agent trust or override another contributor's hooks.
 3. For **every behavior change**, write or update executable tests. For a bug, reproduce the failure with a regression test before fixing it. For a new operation, test success, cancellation and failure, and verify what must remain unchanged. Documentation-only edits require checking examples and links.
-4. **Run `npm run lint` after editing code and fix every warning and error.** Run the focused tests while iterating, for example `node --test test/commitReviewSafety.test.js`. Hooks provide quick feedback. They do not replace these commands.
+4. **Run `npm run lint` after editing code and fix every warning and error.** Run `npm run build` before focused tests so they execute the current TypeScript output. Run the focused tests while iterating, for example `node --test test/commitReviewSafety.test.js`. Hooks provide quick feedback. They do not replace these commands.
 5. **Before handing off, run `npm run check` and `git diff --check`.** For extension behavior, webviews, commands, manifest, dependency or packaging changes also run `npm run test:vscode`. `npm run verify` combines both npm checks. Re-run affected checks after the last edit.
 6. Keep [guide.md](guide.md) and [changelog.md](changelog.md) current for user-visible changes. Update contributor docs for new scripts, hooks or architectural boundaries. Report the exact commands, results, unresolved risks and any checks you could not run. Never describe a blocked, failed or skipped check as passing.
 
@@ -23,4 +23,4 @@ Do not bypass hooks, weaken coverage thresholds, suppress diagnostics, skip a fa
 
 ## Review boundaries
 
-Change source in `lib/` and `media/` directly. There is no transpilation step. Keep development tools out of the VSIX. A new dependency needs a reason, a matching lockfile, a license review and a packaging check. Keep hook commands repository-local, reviewable and independent of untrusted tool input.
+Edit strict TypeScript in `src/lib/` and `src/media/`. Keep styles and icons in `media/`. Never edit or commit generated `dist/` files. Keep the host and webview message types in sync. Validate untrusted data and narrow `unknown` before using it. Never bypass type checking with `any`, `@ts-ignore` or `@ts-nocheck`. Keep development tools out of the VSIX. A new dependency needs a reason, a matching lockfile, a license review and a packaging check. Keep hook commands repository-local, reviewable and independent of untrusted tool input.

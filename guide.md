@@ -1,6 +1,8 @@
 # JetVCS
 
-Use **JetVCS Log** for branches and history and **JetVCS Commit** for local changes. Open either panel from the bottom bar or run **JetVCS: Open Log** or **JetVCS: Open Commit** from the Command Palette.
+If you miss the Git workflow from JetBrains IDEs, start with the two views in VS Code’s bottom panel. **JetVCS Log** puts branches next to the commit graph. **JetVCS Commit** lets you preview a change, check it for the next commit or roll it back. Press **Enter** on a file to open VS Code’s native diff editor.
+
+Open either view from the bottom bar or run **JetVCS: Open Log** or **JetVCS: Open Commit** from the Command Palette.
 
 ## Review and commit local changes
 

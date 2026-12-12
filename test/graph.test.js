@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeGraph } = require('../lib/graph');
+const { computeGraph } = require('../dist/lib/graph');
 
 function commit(hash, ...parents) {
     return Object.freeze({ hash, parents: Object.freeze(parents) });

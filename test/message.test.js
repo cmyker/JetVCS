@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { heuristicMessage, styleExamples, cleanMessage, PROMPT } = require('../lib/message');
+const { heuristicMessage, styleExamples, cleanMessage, PROMPT } = require('../dist/lib/message');
 
 const file = (path, status = 'M') => ({ path, status });
 

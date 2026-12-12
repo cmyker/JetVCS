@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run JetVCS",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "--user-data-dir=${workspaceFolder}/.vscode-test/dev-profile",
+        "--extensions-dir=${workspaceFolder}/.vscode-test/dev-extensions"
+      ],
+      "preLaunchTask": "Build JetVCS",
+      "outFiles": ["${workspaceFolder}/dist/lib/**/*.js"],
+      "sourceMaps": true
+    }
+  ]
+}

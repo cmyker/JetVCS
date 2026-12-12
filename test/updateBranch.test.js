@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const { fixture } = require('./fixture');
-const { updateBranch } = require('../lib/updateBranch');
+const { updateBranch } = require('../dist/lib/updateBranch');
 
 const main = 'refs/heads/main';
 function setup(t) {

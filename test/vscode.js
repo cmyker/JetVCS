@@ -10,7 +10,7 @@ try {
     Module._load = function (id, ...args) {
         return id === 'vscode' ? vscode : load.call(this, id, ...args);
     };
-    require('../lib/extension');
+    require('../dist/lib/extension');
 } finally {
     Module._load = load;
 }

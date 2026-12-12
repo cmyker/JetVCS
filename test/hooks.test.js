@@ -18,8 +18,8 @@ function project(t) {
         fs.cpSync(path.join(__dirname, '..', name), at(name), { recursive: true });
     }
     fs.symlinkSync(path.resolve(__dirname, '../node_modules'), at('node_modules'), 'junction');
-    fs.mkdirSync(at('lib'));
-    const write = source => fs.writeFileSync(at('lib/example.js'), source);
+    fs.mkdirSync(at('test'));
+    const write = source => fs.writeFileSync(at('test/example.js'), source);
     function run(program, args, opts = {}) {
         const r = spawnSync(program, args, { cwd: root, encoding: 'utf8', timeout: 30000, ...opts });
         assert.ifError(r.error);
@@ -51,7 +51,7 @@ for (const [agent, file, tool] of [
         function invoke(entry, payload = {}) {
             const command = copilot ? entry.bash : entry.hooks[0].command;
             const r = run('sh', ['-c', command], {
-                cwd: copilot ? root : at('lib'),
+                cwd: copilot ? root : at('test'),
                 env: { ...process.env, CLAUDE_PROJECT_DIR: root, GEMINI_PROJECT_DIR: root },
                 input: JSON.stringify({ tool_name: tool, toolName: tool,
                     tool_input: { command: 'touch ' + at('never-run'), content: 'dummy-private-input' }, ...payload })
@@ -93,18 +93,18 @@ test('Git checks the staged snapshot in both directions without changing the wor
     assert.equal(git('config', '--local', 'core.hooksPath').stdout.trim(), '.githooks');
     assert.equal(git('add', 'eslint.config.mjs').status, 0);
     write('missing();');
-    assert.equal(git('add', 'lib/example.js').status, 0);
+    assert.equal(git('add', 'test/example.js').status, 0);
     write('module.exports = true;');
     const bad = git('commit', '-m', 'invalid snapshot');
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /no-undef/);
-    assert.equal(fs.readFileSync(at('lib/example.js'), 'utf8'), 'module.exports = true;');
-    assert.equal(git('add', 'lib/example.js').status, 0);
+    assert.equal(fs.readFileSync(at('test/example.js'), 'utf8'), 'module.exports = true;');
+    assert.equal(git('add', 'test/example.js').status, 0);
     write('unstagedFailure();');
     const good = git('commit', '-m', 'valid snapshot');
     assert.equal(good.status, 0, good.stderr);
-    assert.equal(git('show', 'HEAD:lib/example.js').stdout, 'module.exports = true;');
-    assert.equal(fs.readFileSync(at('lib/example.js'), 'utf8'), 'unstagedFailure();');
+    assert.equal(git('show', 'HEAD:test/example.js').stdout, 'module.exports = true;');
+    assert.equal(fs.readFileSync(at('test/example.js'), 'utf8'), 'unstagedFailure();');
 });
 
 test('hook installation preserves existing custom hooks and paths', t => {
@@ -142,14 +142,14 @@ test('Git lints staged files even when the working tree omits them', t => {
     const { git, write, at, install } = project(t);
     assert.equal(install().status, 0);
     write('hiddenError();\n');
-    assert.equal(git('add', 'eslint.config.mjs', 'lib/example.js').status, 0);
-    assert.equal(git('update-index', '--skip-worktree', 'lib/example.js').status, 0);
-    fs.unlinkSync(at('lib/example.js'));
+    assert.equal(git('add', 'eslint.config.mjs', 'test/example.js').status, 0);
+    assert.equal(git('update-index', '--skip-worktree', 'test/example.js').status, 0);
+    fs.unlinkSync(at('test/example.js'));
     const result = git('commit', '-m', 'invalid sparse file');
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /hiddenError/);
-    assert.equal(fs.existsSync(at('lib/example.js')), false);
-    assert.match(git('ls-files', '-v', 'lib/example.js').stdout, /^S /);
+    assert.equal(fs.existsSync(at('test/example.js')), false);
+    assert.match(git('ls-files', '-v', 'test/example.js').stdout, /^S /);
 });
 
 test('reinstalling hooks verifies the configured pre-commit script is still runnable', t => {
@@ -162,4 +162,24 @@ test('reinstalling hooks verifies the configured pre-commit script is still runn
     }
     fs.unlinkSync(hook);
     assert.notEqual(install().status, 0);
+});
+
+test('TypeScript lint rules run on agent edits and the Git index, ignoring generated files', t => {
+    const { at, run, git, install } = project(t);
+    assert.equal(install().status, 0);
+    fs.mkdirSync(at('src/lib'), { recursive: true });
+    fs.mkdirSync(at('dist/lib'), { recursive: true });
+    fs.writeFileSync(at('dist/lib/out.js'), 'generatedCode();');
+    const file = 'src/lib/example.ts';
+    const stop = () => JSON.parse(run(process.execPath, ['scripts/agent-lint.cjs', 'stop'], { input: '{}' }).stdout);
+    fs.writeFileSync(at(file), 'export const count: any = 3;');
+    assert.match(stop().reason, /@typescript-eslint\/no-explicit-any/);
+    assert.equal(git('add', 'eslint.config.mjs', file).status, 0);
+    fs.writeFileSync(at(file), 'export const count: number = 3;');
+    assert.deepEqual(stop(), {});
+    const failure = git('commit', '-m', 'invalid staged TypeScript');
+    assert.notEqual(failure.status, 0);
+    assert.match(failure.stderr, /@typescript-eslint\/no-explicit-any/);
+    assert.equal(git('add', file).status, 0);
+    assert.equal(git('commit', '-m', 'typed snapshot').status, 0);
 });

@@ -1,25 +1,130 @@
-'use strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const { execFile } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+export interface RunOptions {
+    maxBuffer?: number;
+    env?: NodeJS.ProcessEnv;
+    input?: string | Uint8Array;
+}
 
-class GitError extends Error {
-    stdout;
-    stderr;
-    code;
-    constructor(message, stdout = '', stderr = '', code = undefined) {
+export interface CurrentBranch {
+    name: string;
+    detached: boolean;
+    hash: string;
+}
+
+export interface Branch {
+    full: string;
+    name: string;
+    hash: string;
+    upstream: string;
+    track: string;
+    current: boolean;
+    remote: boolean;
+}
+
+export interface BranchComparison {
+    root: string;
+    refs: [string, string];
+    names: [string, string];
+    hashes: [string, string];
+    counts: [number, number];
+}
+
+export interface CommitRef {
+    type: 'head' | 'tag' | 'remote' | 'local';
+    name: string;
+}
+
+export interface Commit {
+    hash: string;
+    parents: string[];
+    author: string;
+    email: string;
+    date: number;
+    refs: CommitRef[];
+    subject: string;
+}
+
+export interface LogFilters {
+    path?: string;
+    since?: string;
+    until?: string;
+    matchCase?: boolean;
+    regex?: boolean;
+}
+
+export interface LogOptions {
+    limit: number;
+    revs?: string[];
+    noWalk?: boolean;
+    search?: string;
+    author?: string;
+    filters?: LogFilters;
+}
+
+export interface FileChange {
+    path: string;
+    oldPath?: string;
+    status: string;
+}
+
+export interface NumStat extends FileChange {
+    add: number;
+    del: number;
+}
+
+/** Porcelain v2 includes blob IDs and modes for ordinary and renamed paths only. */
+export interface Status {
+    path: string;
+    oldPath?: string;
+    index: string;
+    work: string;
+    conflicted: boolean;
+    untracked: boolean;
+    headMode?: string;
+    indexMode?: string;
+    workMode?: string;
+    headBlob?: string;
+    indexBlob?: string;
+}
+
+export type Operation = 'rebase' | 'cherry-pick' | 'revert' | 'merge' | null;
+export type ConflictSide = 'ours' | 'theirs';
+export type ConflictChange = 'Deleted' | 'Added' | 'Modified';
+
+export interface Conflict {
+    path: string;
+    ours: ConflictChange;
+    theirs: ConflictChange;
+}
+
+export interface MergeOptions {
+    mode?: 'default' | 'no-ff' | 'ff-only' | 'squash';
+    noCommit?: boolean;
+    noVerify?: boolean;
+    unrelated?: boolean;
+    message?: string;
+}
+
+export interface RebaseEntry {
+    action: 'pick' | 'squash' | 'fixup' | 'drop';
+    hash: string;
+    message?: string;
+}
+
+export class GitError extends Error {
+    constructor(message: string, readonly stdout = '', readonly stderr = '', readonly code?: number | string | null) {
         super(message);
-        this.stdout = stdout;
-        this.stderr = stderr;
-        this.code = code;
     }
 }
-function filterError(message) {
+
+function filterError(message: string) {
     return new GitError(message, '', '', 'LOG_FILTER');
 }
-function dateBoundary(day, end) {
+function dateBoundary(day: string, end: boolean) {
     const midnight = new Date(day + 'T00:00:00Z');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(+midnight) || midnight.toISOString().slice(0, 10) !== day)
         throw filterError('Enter a valid calendar date.');
@@ -30,14 +135,14 @@ function dateBoundary(day, end) {
 }
 const F = '\x00';
 
-function shellPath(file) {
+function shellPath(file: string) {
     // Git uses a shell for the sequence editor and todo 'exec' commands.
     return "'" + file.split(path.sep).join('/').replaceAll("'", "'\\''") + "'";
 }
 
 // New files have no Git patch. Read only a bounded prefix of regular files.
 // A symlink in the working tree must never send its target to a language model.
-function untrackedPreview(root, file, limit) {
+function untrackedPreview(root: string, file: string, limit: number) {
     const full = path.join(root, file);
     let fd;
     try {
@@ -55,12 +160,9 @@ function untrackedPreview(root, file, limit) {
         if (fd !== undefined) fs.closeSync(fd);
     }
 }
-class Git {
-    root;
-    constructor(root) {
-        this.root = root;
-    }
-    static async findRoot(dir) {
+export class Git {
+    constructor(readonly root: string) {}
+    static async findRoot(dir: string) {
         try {
             const out = await new Git(dir).run(['rev-parse', '--show-toplevel']);
             return out.replace(/\r?\n$/, '') || undefined;
@@ -69,16 +171,19 @@ class Git {
             return undefined;
         }
     }
-    run(args, opts = {}) {
+    run(args: string[], opts: RunOptions = {}): Promise<string> {
         return this.execute(args, opts, 'utf8');
     }
     /** Preserve raw binary files when serving revision and diff editors. */
-    runBuffer(args) {
+    runBuffer(args: string[]): Promise<Buffer> {
         return this.execute(args, {}, 'buffer');
     }
-    execute(args, opts, encoding) {
+
+    private execute(args: string[], opts: RunOptions, encoding: 'utf8'): Promise<string>;
+    private execute(args: string[], opts: RunOptions, encoding: 'buffer'): Promise<Buffer>;
+    private execute(args: string[], opts: RunOptions, encoding: 'utf8' | 'buffer'): Promise<string | Buffer> {
         return new Promise((resolve, reject) => {
-            let inputError;
+            let inputError: NodeJS.ErrnoException | undefined;
             const child = execFile('git', args, {
                 cwd: this.root, encoding,
                 maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024,
@@ -86,7 +191,7 @@ class Git {
             }, (err, stdout, stderr) => {
                 const failure = err || inputError;
                 if (!failure) return resolve(stdout);
-                const message = stderr.toString().trim() || (encoding === 'utf8' && stdout.trim()) || failure.message;
+                const message = stderr.toString().trim() || (typeof stdout === 'string' && stdout.trim()) || failure.message;
                 reject(new GitError(message, stdout.toString(), stderr.toString(), failure.code));
             });
             // A rejected command can exit while the extension is still writing a large
@@ -95,7 +200,7 @@ class Git {
             child.stdin?.end(opts.input);
         });
     }
-    async tryRun(args) {
+    async tryRun(args: string[]) {
         try {
             return await this.run(args);
         }
@@ -104,7 +209,7 @@ class Git {
         }
     }
     /** Runs `args` on `paths`; large sets go through stdin (or batches) instead of one huge argv. */
-    async runPaths(args, paths, stdin = true) {
+    async runPaths(args: string[], paths: string[], stdin = true) {
         if (!paths.length)
             return;
         if (paths.some(file => typeof file !== 'string' || !file || file.includes('\0') || path.isAbsolute(file)
@@ -130,7 +235,7 @@ class Git {
             return false;
         }
         catch (e) {
-            if (e.code === 1)
+            if (e instanceof GitError && e.code === 1)
                 return true;
             throw e;
         }
@@ -140,7 +245,7 @@ class Git {
         const d = (await this.run(['rev-parse', '--git-dir'])).replace(/\r?\n$/, '');
         return path.isAbsolute(d) ? d : path.join(this.root, d);
     }
-    async currentBranch() {
+    async currentBranch(): Promise<CurrentBranch> {
         const hash = ((await this.tryRun(['rev-parse', 'HEAD'])) || '').trim();
         const name = ((await this.tryRun(['symbolic-ref', '--quiet', '--short', 'HEAD'])) || '').trim();
         return { name: name || (hash ? hash.slice(0, 8) : ''), detached: !name, hash };
@@ -148,7 +253,7 @@ class Git {
     async remotes() {
         return ((await this.tryRun(['remote'])) || '').split('\n').filter(Boolean);
     }
-    async branches() {
+    async branches(): Promise<Branch[]> {
         const fmt = ['%(refname)', '%(refname:short)', '%(objectname)', '%(upstream:short)', '%(upstream:track)', '%(HEAD)', '%(symref)'].join('%00');
         const out = await this.run(['for-each-ref', `--format=${fmt}`, 'refs/heads', 'refs/remotes']);
         const res = [];
@@ -165,8 +270,8 @@ class Git {
     async tags() {
         return ((await this.tryRun(['tag', '--sort=-creatordate'])) || '').split('\n').filter(Boolean);
     }
-    parseRefs(d, remotes) {
-        const refs = [];
+    parseRefs(d: string, remotes: string[]) {
+        const refs: CommitRef[] = [];
         if (!d)
             return refs;
         for (const part of d.split(', ')) {
@@ -187,7 +292,7 @@ class Git {
         }
         return refs;
     }
-    async log(opts) {
+    async log(opts: LogOptions): Promise<Commit[]> {
         // NUL is safe as both field and record separator. A commit subject may
         // contain other control characters, including the ASCII record separator.
         const fmt = ['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].join('%x00');
@@ -221,6 +326,7 @@ class Git {
             out = await this.run(args, regex && opts.search ? { env: { LC_MESSAGES: 'C' } } : {});
         }
         catch (e) {
+            if (!(e instanceof Error)) throw e;
             if (regex && opts.search && /command line, |regular expression/i.test(e.message))
                 throw filterError('Invalid regular expression. ' + e.message.replace(/^fatal: /, ''));
             if (/does not have any commits|bad default revision|unknown revision/.test(e.message))
@@ -237,14 +343,14 @@ class Git {
         return commits;
     }
     /** Commits that changed lines [start, end] (1-based, inclusive) of `file`, newest first. */
-    async lineHistory(file, start, end) {
+    async lineHistory(file: string, start: number, end: number) {
         return (await this.run(['--literal-pathspecs', 'log', '--no-show-signature', '-L', `${start},${end}:${file}`, '--format=%H', '-s'])).split('\n').filter(l => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(l));
     }
-    async fileHistory(file) {
+    async fileHistory(file: string) {
         return (await this.run(['--literal-pathspecs', 'log', '--no-show-signature', '--follow', '--format=%H', '--', file])).split('\n').filter(Boolean);
     }
     /** First changed line range (1-based start, count) on the new side of `file` in commit `hash`. */
-    async firstChange(hash, file) {
+    async firstChange(hash: string, file: string) {
         const out = (await this.tryRun(['--literal-pathspecs', 'show', '--format=', '-U0', '--no-color', '--diff-merges=first-parent', hash, '--', file])) || '';
         const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/m.exec(out);
         return m ? { start: +m[1], count: m[2] === undefined ? 1 : +m[2] } : undefined;
@@ -253,34 +359,36 @@ class Git {
         const out = (await this.tryRun(['shortlog', '-sn', '--all', 'HEAD'])) || '';
         return out.split('\n').map(l => l.replace(/^\s*\d+\s+/, '')).filter(Boolean).slice(0, 50);
     }
-    async commitBody(hash) {
+    async commitBody(hash: string) {
         const out = await this.run(['show', '-s', '--no-show-signature', '--format=%B%x00%cn%x00%ct', hash, '--']);
         const [body, committer, ct] = out.split(F);
         return { body: body.trim(), committer, committerDate: +ct };
     }
-    async changedFiles(hash) {
+    async changedFiles(hash: string) {
         const out = await this.run(['diff-tree', '-r', '--no-commit-id', '--name-status', '-z', '-M', '--root', '--diff-merges=first-parent', hash, '--']);
         return parseNameStatus(out);
     }
-    async compareBranches(base, tip, preferNonempty = false) {
+    async compareBranches(base: Branch, tip: Branch, preferNonempty = false): Promise<BranchComparison> {
         const output = await this.run(['rev-list', '--left-right', '--count', base.hash + '...' + tip.hash, '--']);
-        const counts = output.trim().split(/\s+/).map(Number);
-        const pair = [base, tip];
-        if (preferNonempty && counts[1] === 0 && counts[0] > 0) {
-            pair.reverse();
-            counts.reverse();
-        }
-        return { root: this.root, refs: pair.map(b => b.full), names: pair.map(b => b.name),
-            hashes: pair.map(b => b.hash), counts };
+        const [left, right] = output.trim().split(/\s+/).map(Number);
+        const reverse = preferNonempty && right === 0 && left > 0;
+        const [first, second] = reverse ? [tip, base] : [base, tip];
+        return {
+            root: this.root,
+            refs: [first.full, second.full],
+            names: [first.name, second.name],
+            hashes: [first.hash, second.hash],
+            counts: reverse ? [right, left] : [left, right]
+        };
     }
-    async branchFileComparison(base, tip, mode) {
+    async branchFileComparison(base: string, tip: string, mode: 'changes' | 'tips') {
         let leftHash = base;
         if (mode === 'changes') {
             let ancestors;
             try {
                 ancestors = (await this.run(['merge-base', '--all', base, tip])).trim().split(/\s+/);
             } catch (e) {
-                if (e.code !== 1) throw e;
+                if (!(e instanceof GitError) || e.code !== 1) throw e;
                 throw new Error('No common ancestor is available. Choose Branch tips to compare these revisions directly.', { cause: e });
             }
             if (ancestors.length !== 1)
@@ -289,17 +397,17 @@ class Git {
         }
         return { leftHash, files: await this.filesBetween(leftHash, tip) };
     }
-    async filesBetween(base, tip) {
+    async filesBetween(base: string, tip: string) {
         return parseNameStatus(await this.run(['diff', '--name-status', '-z', '-M', base, tip, '--']));
     }
-    async filesVsWorktree(hash) {
+    async filesVsWorktree(hash: string) {
         return parseNameStatus(await this.run(['diff', '--name-status', '-z', '-M', hash]));
     }
-    async lsTree(hash) {
+    async lsTree(hash: string) {
         return (await this.run(['ls-tree', '-r', '--name-only', '-z', hash])).split('\0').filter(Boolean);
     }
     /** Read revision bytes. An unstaged addition can have no entry in the index. */
-    async showBytes(ref, file) {
+    async showBytes(ref: string, file: string): Promise<Uint8Array> {
         try {
             // ':0:' disambiguates stage zero from a file literally named '1:foo'.
             return await this.runBuffer(['cat-file', 'blob', (ref || ':0') + ':' + file]);
@@ -308,10 +416,10 @@ class Git {
             return new Uint8Array(0);
         }
     }
-    async show(ref, file) {
+    async show(ref: string, file: string) {
         return (await this.tryRun(['cat-file', 'blob', (ref || ':0') + ':' + file])) || '';
     }
-    async status() {
+    async status(): Promise<Status[]> {
         const out = await this.run(['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=all']);
         const tok = out.split('\0');
         const res = [];
@@ -323,7 +431,7 @@ class Git {
             if (k === '1' || k === '2') {
                 const p = t.split(' ');
                 // Both porcelain v2 formats include the HEAD and index blob IDs.
-                const entry = { index: p[1][0], work: p[1][1],
+                const entry: Status = { index: p[1][0], work: p[1][1],
                     headMode: p[3], indexMode: p[4], workMode: p[5], headBlob: p[6], indexBlob: p[7],
                     path: p.slice(k === '2' ? 9 : 8).join(' '), conflicted: false, untracked: false };
                 if (k === '2') entry.oldPath = tok[++i];
@@ -339,9 +447,9 @@ class Git {
         }
         return res;
     }
-    async opState() {
+    async opState(): Promise<Operation> {
         const g = await this.gitDir();
-        const has = (n) => fs.existsSync(path.join(g, n));
+        const has = (n: string) => fs.existsSync(path.join(g, n));
         if (has('rebase-merge') || has('rebase-apply'))
             return 'rebase';
         if (has('CHERRY_PICK_HEAD'))
@@ -356,24 +464,24 @@ class Git {
         return ((await this.tryRun(['diff', '--name-only', '--diff-filter=U', '-z'])) || '').split('\0').filter(Boolean);
     }
     /** Unmerged paths with what each side did, from the index stages (1 base, 2 ours, 3 theirs). */
-    async conflicts() {
+    async conflicts(): Promise<Conflict[]> {
         const out = (await this.tryRun(['ls-files', '-u', '-z'])) || '';
-        const stages = new Map();
+        const stages = new Map<string, Set<number>>();
         for (const rec of out.split('\0')) {
             const m = /^\d+ [0-9a-f]+ (\d)\t(.*)$/s.exec(rec);
             if (!m)
                 continue;
-            if (!stages.has(m[2]))
-                stages.set(m[2], new Set());
-            stages.get(m[2]).add(+m[1]);
+            const set = stages.get(m[2]) ?? new Set<number>();
+            set.add(+m[1]);
+            stages.set(m[2], set);
         }
-        const side = (s, n) => !s.has(n) ? 'Deleted' : !s.has(1) ? 'Added' : 'Modified';
+        const side = (s: Set<number>, n: number): ConflictChange => !s.has(n) ? 'Deleted' : !s.has(1) ? 'Added' : 'Modified';
         return [...stages].map(([p, s]) => ({ path: p, ours: side(s, 2), theirs: side(s, 3) }));
     }
     /** Human labels for the two sides of the current conflict. */
     async conflictLabels() {
         const g = await this.gitDir();
-        const desc = async (ref) => ((await this.tryRun(['log', '-1', '--format=%h %s', ref])) || ref).trim();
+        const desc = async (ref: string) => ((await this.tryRun(['log', '-1', '--format=%h %s', ref])) || ref).trim();
         for (const head of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
             if (!fs.existsSync(path.join(g, head)))
                 continue;
@@ -392,11 +500,11 @@ class Git {
         return { ours: (await this.currentBranch()).name, theirs: 'Theirs' };
     }
     /** Content of an index stage (1 base, 2 ours, 3 theirs); undefined when the stage is absent. */
-    async stage(file, n) {
+    async stage(file: string, n: 1 | 2 | 3) {
         return this.tryRun(['show', `:${n}:${file}`]);
     }
     /** Resolve conflicted paths by taking one side wholesale (deleting the file when that side deleted it). */
-    async acceptSide(files, side) {
+    async acceptSide(files: Conflict[], side: ConflictSide) {
         const del = files.filter(f => f[side] === 'Deleted').map(f => f.path);
         const keep = files.filter(f => f[side] !== 'Deleted').map(f => f.path);
         if (keep.length) {
@@ -405,7 +513,7 @@ class Git {
         }
         await this.runPaths(['rm', '-q'], del);
     }
-    async merge(ref, o = {}) {
+    async merge(ref: string, o: MergeOptions = {}) {
         const args = ['merge'];
         if (o.mode === 'no-ff')
             args.push('--no-ff');
@@ -432,16 +540,16 @@ class Git {
     async unpushed() {
         const up = await this.upstream();
         if (!up)
-            return new Set();
+            return new Set<string>();
         return new Set(((await this.tryRun(['rev-list', `${up}..HEAD`])) || '').split('\n').filter(Boolean));
     }
-    async isAncestor(a, b) {
+    async isAncestor(a: string, b: string) {
         try {
             await this.run(['merge-base', '--is-ancestor', a, b]);
             return true;
         }
         catch (e) {
-            if (e.code === 1) return false;
+            if (e instanceof GitError && e.code === 1) return false;
             throw e;
         }
     }
@@ -449,34 +557,34 @@ class Git {
         return ((await this.run(['status', '--porcelain', '--untracked-files=no'])).trim().length > 0);
     }
     // ---- writing ----
-    async cherryPick(hashes) {
+    async cherryPick(hashes: string[]) {
         for (const h of hashes) {
             const merge = (await this.run(['rev-list', '--parents', '-n1', h])).trim().split(' ').length > 2;
             await this.run(['cherry-pick', ...(merge ? ['-m', '1'] : []), h]);
         }
     }
-    async revert(hashes) {
+    async revert(hashes: string[]) {
         for (const h of hashes) {
             const merge = (await this.run(['rev-list', '--parents', '-n1', h])).trim().split(' ').length > 2;
             await this.run(['revert', '--no-edit', ...(merge ? ['-m', '1'] : []), h]);
         }
     }
-    async continueOp(op) {
+    async continueOp(op: Operation) {
         if (op === 'merge')
             await this.run(['commit', '--no-edit']);
         else if (op)
             await this.run([op, '--continue']);
     }
-    async abortOp(op) {
+    async abortOp(op: Operation) {
         if (op)
             await this.run([op, '--abort']);
     }
-    async skipOp(op) {
+    async skipOp(op: Operation) {
         if (op === 'rebase' || op === 'cherry-pick' || op === 'revert')
             await this.run([op, '--skip']);
     }
     /** Non-interactive history rewrite from an explicit todo list. `base` is the first commit NOT rewritten (or '' for --root). */
-    async rebaseTodo(base, entries) {
+    async rebaseTodo(base: string, entries: RebaseEntry[]) {
         // The user may have switched branches or committed while the dialog was open.
         // Overwriting Git's todo with an outdated list would silently drop work.
         const history = (await this.run(['rev-list', '--parents', '--first-parent', base ? base + '..HEAD' : 'HEAD', '--']))
@@ -488,7 +596,7 @@ class Git {
             throw new GitError('Invalid or outdated rebase plan. Review the current history and try again.');
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmyker-jetvcs-'));
         try {
-            const lines = [];
+            const lines: string[] = [];
             entries.forEach((e, i) => {
                 lines.push(`${e.action} ${e.hash}`);
                 if (e.message !== undefined && e.action !== 'drop') {
@@ -516,7 +624,7 @@ class Git {
         }
     }
     /** Commits oldest-first from `base` (exclusive) to HEAD. */
-    async rangeFromBase(base) {
+    async rangeFromBase(base: string): Promise<Array<Commit & { body: string }>> {
         const out = await this.run(['log', '--reverse', '--first-parent', '--no-show-signature', '-z',
             '--format=%H%x00%P%x00%s%x00%B', base ? base + '..HEAD' : 'HEAD', '--']);
         const fields = out.split(F);
@@ -528,14 +636,14 @@ class Git {
         }
         return range;
     }
-    async hasMerges(base) {
+    async hasMerges(base: string) {
         return (await this.run(['rev-list', '--merges', '-n1', base ? `${base}..HEAD` : 'HEAD'])).trim().length > 0;
     }
-    async patch(hash) {
+    async patch(hash: string) {
         return this.run(['format-patch', '-1', hash, '--stdout']);
     }
     /** Diff args for what a commit would contain: the index, or (nothing staged) every change vs HEAD. */
-    async diffBase(staged) {
+    async diffBase(staged: boolean) {
         if (staged)
             return ['--cached'];
         return (await this.tryRun(['rev-parse', '--verify', '--quiet', 'HEAD'])) ? ['HEAD'] : [];
@@ -561,7 +669,7 @@ class Git {
         const args = ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', ...base];
         let stat = await this.run([...args, '--stat']);
         const files = await this.stagedNumstat(staged);
-        const noise = (p) => /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|go\.sum)$|\.min\.(js|css)$|\.map$|(^|\/)(out|dist|build)\//.test(p);
+        const noise = (p: string) => /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|go\.sum)$|\.min\.(js|css)$|\.map$|(^|\/)(out|dist|build)\//.test(p);
         const real = files.filter(f => !noise(f.path) && !(f.add === 0 && f.del === 0 && f.status !== 'A'));
         // small changes first so they always get full context; big ones take what is left
         real.sort((a, b) => (a.add + a.del) - (b.add + b.del));
@@ -596,7 +704,7 @@ class Git {
         }
         return { stat, diff: parts.join('\n').slice(0, maxChars) };
     }
-    async stagedNumstat(staged = true) {
+    async stagedNumstat(staged = true): Promise<NumStat[]> {
         const base = await this.diffBase(staged);
         const args = ['diff', '--no-ext-diff', '--no-textconv', ...base, '-z'];
         const num = await this.run([...args, '--numstat']);
@@ -623,17 +731,20 @@ class Git {
                 res.push({ add: 0, del: 0, path: u, status: 'A' });
         return res;
     }
-    async commitDiff(hash, maxChars = 20000) {
+    async commitDiff(hash: string, maxChars = 20000) {
         return (await this.run(['show', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-merges=first-parent', '-U2', '--format=%B', hash, '--'])).slice(0, maxChars);
     }
 }
-function readTrim(f) { try {
-    return fs.readFileSync(f, 'utf8').trim();
+
+function readTrim(file: string): string {
+    try {
+        return fs.readFileSync(file, 'utf8').trim();
+    } catch {
+        return '';
+    }
 }
-catch {
-    return '';
-} }
-function parseNameStatus(out) {
+
+export function parseNameStatus(out: string): FileChange[] {
     const t = out.split('\0');
     const res = [];
     for (let i = 0; i < t.length; i++) {
@@ -649,5 +760,3 @@ function parseNameStatus(out) {
     }
     return res;
 }
-
-module.exports = { Git, GitError, parseNameStatus };

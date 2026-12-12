@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { GitHub, repoName, shareOnGitHub } = require('../lib/github');
+const { GitHub, repoName, shareOnGitHub } = require('../dist/lib/github');
 
 const token = 'dummy-session-token';
 const login = 'developer';

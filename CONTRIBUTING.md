@@ -15,20 +15,28 @@ npm run check
 
 Review `.githooks/` and `scripts/` first. `setup` runs `npm ci` and sets `core.hooksPath` to `.githooks` in this repository only. Linked worktrees normally share that setting. The installer refuses to replace other hooks. If you have an existing hook manager, use `npm ci` and add `node scripts/pre-commit.cjs` to its pre-commit step. To restore the Git default after using this installer, check `git config --local --get core.hooksPath` and run `git config --local --unset core.hooksPath` only if the value is still `.githooks`.
 
+## Develop in TypeScript
+
+Open the repository root in VS Code. Press **F5** and choose **Run JetVCS** to compile and launch an Extension Development Host with its own profile. Open a disposable Git repository in that window. Set a breakpoint in [extension.ts](src/lib/extension.ts) or [provider.ts](src/lib/provider.ts) to follow a command. The source maps in `dist/` point back to TypeScript. For repeated edits, run `npm run watch` and reload the development window after a successful compilation.
+
+The host and browser scripts share one [strict configuration](tsconfig.json). Edit `src/lib/` and `src/media/` for behavior and `media/` for CSS and icons. Tests in `test/` use Node's test runner against the same compiled modules as the VSIX. A direct `node --test` invocation needs a fresh build.
+
 ## Checks
 
 | Command | What it checks |
 | --- | --- |
 | `npm run lint` | Full ESLint scan of host, browser, test and tooling code. Warnings fail the check. |
-| `node --test test/git.test.js` | A focused test file. Substitute the file you changed. |
+| `npm run typecheck` | Strict TypeScript check without writing files. |
+| `npm run build` | Type-check and compile the host and webview scripts, with source maps. |
+| `npm run build && node --test test/git.test.js` | A focused test file. Substitute the file you changed. |
 | `npm test` | All Node test files, including real Git fixtures, offline service doubles and hook tests. |
 | `npm run coverage` | The same tests under Node's coverage runner. Floors are in `package.json`. |
-| `npm run check` | Lint and the full coverage run. |
+| `npm run check` | Lint, strict compilation and the full coverage run. |
 | `npm run package` | Builds `jetvcs.vsix` and verifies its file list, extension identity, CRCs and runtime bytes. |
 | `npm run test:vscode` | Builds and checks the package, installs it in an isolated profile, then drives the editor. |
 | `npm run verify` | Runs both `check` and `test:vscode`. |
 
-Coverage reports modules loaded in the Node processes matching `lib/*.js` and `media/*.js`. The editor runs in a separate process. Its browser interactions are checked by assertions in `test/run-vscode.js` and do not contribute to the percentage.
+Coverage reports modules loaded in the Node processes matching `dist/lib/*.js` and `dist/media/*.js`. The editor runs in a separate process. Its browser interactions are checked by assertions in `test/run-vscode.js` and do not contribute to the percentage.
 
 The Git hook exports the **index** into a temporary directory, links the installed dependencies and lints the snapshot with the staged ESLint configuration. This preserves partial staging. An error in staged code still blocks a commit when the working file is already fixed. Review `git diff --cached`, stage the intended repair and retry. The hook never stages files or rewrites the working tree.
 
@@ -46,11 +54,11 @@ Open the repository itself as the project. Read and approve only the hook defini
 
 Codex, Claude Code and Gemini CLI trigger a cached lint scan after edit and shell tools, including commands that can write files. The Copilot configuration scans after tool use. All four configurations request an uncached scan on stop. Errors go back to the agent. The first failing stop requests another turn. If that turn still fails, the hook reports the problem without creating an infinite loop. It never evaluates tool arguments, auto-fixes files or installs dependencies.
 
-Client versions, trust and organization policies determine which hooks run. Test the adapters with `node --test test/hooks.test.js`. These tests invoke the configured commands in temporary repositories with spaces in their paths. To verify discovery, use a throwaway clone with dependencies installed, introduce an undefined identifier in a test file and check the client's hook log. Repair it before finishing.
+Client versions, trust and organization policies determine which hooks run. Test the adapters with `npm run build && node --test test/hooks.test.js`. These tests invoke the configured commands in temporary repositories with spaces in their paths. To verify discovery, use a throwaway clone with dependencies installed, introduce an undefined identifier in a test file and check the client's hook log. Repair it before finishing.
 
 ## Continuous integration
 
-[JetVCS checks](.github/workflows/ci.yml) runs independently of local hooks on pull requests and pushes to `main`. Maintainers can also start a run from the Actions tab. Standard GitHub-hosted Linux runners lint, test, check coverage and validate the VSIX on Node.js 22, 24 and 26. A separate job uses Node.js 24 and a virtual display to exercise the packaged extension in an isolated VS Code profile.
+[JetVCS checks](.github/workflows/ci.yml) runs independently of local hooks on pull requests and pushes to `main`. Maintainers can also start a run from the Actions tab. Standard GitHub-hosted Linux runners lint, compile, test, check coverage and validate the VSIX on Node.js 22, 24 and 26. A separate job uses Node.js 24 and a virtual display to exercise the packaged extension in an isolated VS Code profile.
 
 The workflow requests read-only access to repository contents. The VSIX stays on the temporary runner. CI never uploads a package, creates a release, publishes to a marketplace or deploys anything.
 
