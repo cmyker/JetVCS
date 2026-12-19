@@ -289,15 +289,15 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
-    "@types/vscode": "1.90.0",
+    "@types/vscode": "1.150.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "4.1.1",
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "jszip": "3.10.2",
-    "playwright-core": "^1.65.2",
+    "playwright-core": "^1.66.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.76.0"
   },
   "dependencies": {
     "@vscode/codicons": "0.0.36"
