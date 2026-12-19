@@ -296,7 +296,7 @@
     "globals": "17.15.0",
     "jszip": "3.10.2",
     "playwright-core": "^1.65.2",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "typescript-eslint": "8.75.0"
   },
   "dependencies": {
