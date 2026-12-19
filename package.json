@@ -288,7 +288,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "@types/vscode": "1.90.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "4.1.1",
